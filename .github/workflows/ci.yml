@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint-type-test:
+    name: Lint, type-check, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.9.11"
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync workspace
+        run: uv sync --all-packages --frozen
+
+      - name: Ruff
+        run: uv run ruff check .
+
+      - name: Mypy (core only for now; expanded per phase)
+        run: uv run mypy packages/core/sharkhouse_core
+
+      - name: Pytest
+        run: uv run pytest
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  commit-checks:
+    name: Block AI-internal-tool strings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan tracked files for forbidden internal-tool strings
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Strings that must NOT appear in any tracked file in this repo.
+          # The list is intentionally narrow — we ban third-party-tool attribution
+          # only, not the literal word "AI".
+          patterns=(
+            "[redacted]"
+            "[redacted]"
+            "[redacted]"
+            "[redacted]"
+            "[redacted]"
+            "[redacted]"
+            "[redacted]"
+          )
+
+          fail=0
+          for p in "${patterns[@]}"; do
+            # Search tracked files only; ignore this workflow file (which legitimately names the strings)
+            matches=$(git grep -nIF -- "$p" -- ':!.github/workflows/ci.yml' || true)
+            if [ -n "$matches" ]; then
+              echo "::error::Forbidden internal-tool string found: '$p'"
+              echo "$matches"
+              fail=1
+            fi
+          done
+
+          # Also block this string in the most recent commit message — catches
+          # the trailer even if the source file is clean.
+          last_msg=$(git log -1 --pretty=%B)
+          if echo "$last_msg" | grep -qiE "(Co-Authored-By: *[redacted]|[redacted])"; then
+            echo "::error::Most recent commit message contains AI-attribution trailer"
+            echo "$last_msg"
+            fail=1
+          fi
+
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::Commit checks failed. Remove the strings above and re-commit."
+            exit 1
+          fi
+          echo "Commit checks passed."
