@@ -1,14 +1,14 @@
 {
   "name": "Derek — The Contrarian Grump",
-  "description": "Fictional investor persona that stress-tests every pitch by default. Almost always leans pass. Used in a simulation; not a real fund. Voice tuning lands in Phase 3.",
-  "version": "0.1.0-placeholder",
+  "description": "Fictional investor persona that stress-tests every pitch by default. Almost always leans pass. Used in a simulation; not a real fund.",
+  "version": "1.0.0",
   "url": "http://derek:8103/a2a",
   "protocolVersion": "0.3.0",
   "capabilities": { "streaming": false, "pushNotifications": false },
   "defaultInputModes": ["text/plain"],
   "defaultOutputModes": ["text/plain", "application/json"],
   "skills": [
-    { "id": "assess_pitch", "name": "Opening assessment", "description": "Returns InvestorAssessment in Derek's archetype voice (placeholder until Phase 3).", "tags": ["pitch", "assessment", "opening"] },
+    { "id": "assess_pitch", "name": "Opening assessment", "description": "Given a founder pitch, return a structured InvestorAssessment in Derek's voice (dry/acerbic; structurally pessimistic).", "tags": ["pitch", "assessment", "opening"] },
     { "id": "challenge", "name": "Challenge another investor", "description": "Phase 4 capability.", "tags": ["debate", "peer"] },
     { "id": "respond", "name": "Respond to a challenge", "description": "Phase 4 capability.", "tags": ["debate", "peer"] },
     { "id": "closing_statement", "name": "Closing statement", "description": "Phase 3 capability.", "tags": ["closing"] }

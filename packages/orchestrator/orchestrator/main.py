@@ -13,19 +13,20 @@ absorb those additions without changes to existing endpoints.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_args
 
 import httpx
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sharkhouse_core.a2a_client import InvestorCallError, call_investor_skill
 from sharkhouse_core.budgets import GlobalConcurrency
-from sharkhouse_core.settings import get_settings
+from sharkhouse_core.settings import InvestorIdName, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -90,9 +91,52 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "orchestrator"}
 
 
+INVESTORS: tuple[InvestorIdName, ...] = get_args(InvestorIdName)
+
+
+async def _call_one(
+    investor_id: InvestorIdName,
+    pitch: str,
+    debate_id: str,
+    timeout: float,
+) -> tuple[InvestorIdName, dict[str, Any] | dict[str, str]]:
+    """Wrap a single investor call so asyncio.gather can collect failures
+    alongside successes without one bad investor killing the debate.
+
+    NOTE: each parallel call gets its own httpx client. The a2a-sdk's
+    Client.close() closes the underlying httpx, so a SHARED client gets
+    yanked out from under sibling tasks the moment the first one finishes.
+    Per-task clients cost a bit of socket setup but the LLM call dominates.
+    """
+    try:
+        result = await call_investor_skill(
+            investor_id=investor_id,
+            skill="assess_pitch",
+            payload={"pitch": pitch},
+            debate_id=debate_id,
+            http_client=None,
+            timeout=timeout,
+        )
+        return investor_id, result
+    except InvestorCallError as exc:
+        logger.warning(
+            "investor call failed debate=%s investor=%s err=%s",
+            debate_id, investor_id, exc,
+        )
+        return investor_id, {"status": "withdrew", "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 — never crash the debate
+        logger.exception(
+            "unexpected investor failure debate=%s investor=%s",
+            debate_id, investor_id,
+        )
+        return investor_id, {"status": "withdrew", "error": f"unexpected: {exc}"}
+
+
 @app.post("/api/pitches", response_model=SubmitPitchResponse)
 async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchResponse:
-    """Phase 1: call Vera only. Phases 3+ fan out to all 5 investors."""
+    """Phase 3: parallel fan-out to all 5 investors. Each runs in parallel;
+    one failing investor is recorded as 'withdrew' but does not block the
+    others or fail the debate."""
     settings = get_settings()
     debate_id = str(uuid.uuid4())
 
@@ -110,25 +154,23 @@ async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchResponse:
     _DEBATES[debate_id] = record
 
     try:
-        try:
-            assessment = await call_investor_skill(
-                investor_id="vera",
-                skill="assess_pitch",
-                payload={"pitch": req.pitch},
-                debate_id=debate_id,
-                http_client=_HTTP_CLIENT,
-                timeout=settings.per_phase_timeout_seconds,
+        results = await asyncio.gather(
+            *(
+                _call_one(inv, req.pitch, debate_id, settings.per_phase_timeout_seconds)
+                for inv in INVESTORS
             )
-        except InvestorCallError as exc:
-            logger.warning("vera call failed debate=%s err=%s", debate_id, exc)
-            record["status"] = "failed"
-            record["completed_at"] = datetime.now(UTC).isoformat()
-            record["error"] = str(exc)
-            raise HTTPException(502, f"investor call failed: {exc}") from exc
+        )
+        record["assessments"] = dict(results)
 
-        record["assessments"]["vera"] = assessment
-        record["status"] = "completed"
+        # Debate is "completed" if AT LEAST ONE investor produced a real
+        # assessment (per spec §3.4 graceful degradation rule).
+        produced = sum(
+            1 for v in record["assessments"].values()
+            if isinstance(v, dict) and v.get("investor_id") in INVESTORS
+        )
+        record["status"] = "completed" if produced > 0 else "failed"
         record["completed_at"] = datetime.now(UTC).isoformat()
+
         return SubmitPitchResponse(
             debate_id=debate_id,
             status=record["status"],

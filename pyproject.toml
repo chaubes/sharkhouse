@@ -48,6 +48,9 @@ ignore = ["UP042"]
 "**/tests/**" = ["B011"]
 # typer's documented API requires typer.Option() / typer.Argument() in defaults.
 "packages/cli/**" = ["B008"]
+# Persona prompts are content strings sent verbatim to the LLM; wrapping them
+# leaks whitespace into the model context.
+"**/prompts.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["packages"]

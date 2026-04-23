@@ -118,6 +118,18 @@ def _render_assessments(body: dict) -> None:
         )
     )
     for investor_id, assessment in body.get("assessments", {}).items():
+        # Withdrawn investor — render a slim panel so the user can see who
+        # dropped out without crowding the screen.
+        if assessment.get("status") == "withdrew":
+            console.print(
+                Panel(
+                    f"[dim]withdrew: {assessment.get('error', 'no detail')}[/dim]",
+                    title=f"[bold yellow]{investor_id}[/bold yellow]",
+                    expand=True,
+                )
+            )
+            continue
+
         position = assessment.get("position", "?")
         confidence = assessment.get("confidence", 0.0)
         colour = {"invest": "green", "pass": "red", "revise": "yellow"}.get(
