@@ -1,0 +1,26 @@
+Company: ToothBase
+
+We're building an AI-powered patient relationship CRM specifically for
+solo and small-group dental practices. Today, dentists rely on
+generic medical CRMs (Dentrix, Open Dental) that were built in the
+2000s, are clunky, and treat every patient interaction the same.
+
+What we do: ToothBase ingests appointment notes, intake forms, and
+insurance correspondence, and produces a per-patient timeline
+("six-month follow-up overdue", "complained about cold sensitivity in
+March", "asked about whitening twice this year"). The hygienist sees
+the relevant history before the patient sits down. We auto-draft
+recall messages tuned to each patient's history.
+
+Founder: I'm a former product manager at a dental insurance startup. I
+worked closely with two of the largest dental software companies on
+integrations. I am not a dentist. My co-founder is a software engineer
+out of Stripe.
+
+Market: There are ~200,000 dental practices in the US. We target the
+~70,000 solo and 2-doctor practices first. Estimated TAM: $5B.
+
+Traction: We have signed 4 paying practices in beta at $300/month each.
+Two more in active pilot.
+
+Ask: Raising a $1.2M pre-seed at $8M post.

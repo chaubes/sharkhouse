@@ -1,0 +1,30 @@
+Company: Pulseforge
+
+Pulseforge is a developer-first observability tool that turns API
+performance regressions into automated rollback decisions. We sit
+between your CI/CD system and your production traffic, watching every
+deploy and triggering an automatic revert if p95 latency or error rate
+crosses a threshold within the first 10 minutes post-deploy.
+
+Why now: AI coding assistants have made it 3x faster to ship code
+and roughly 1.5x more likely that the code regresses something. Teams
+ship more, monitor less, and the gap widens. We close that loop.
+
+Founder team: I (CEO) was the third engineer at LaunchDarkly and led
+the infra team at a 200-person dev tools company through Series C.
+My CTO co-founder built the autoscaling system at a major cloud
+provider.
+
+Unit economics (real, signed contracts):
+- ARR: $480k across 12 customers
+- ACV: $40k
+- CAC: ~$8k (mostly direct outbound)
+- Gross margin: 78%
+- Net revenue retention: 142% (1 year cohort)
+
+Traction velocity: $0 -> $480k ARR in 11 months.
+
+Market: Observability is a $14B market growing 22% annually. We
+specifically target the rollback-decisioning slice — call it $1.5B.
+
+Ask: $6M Series A at $30M post. Lead committed; raising the rest.

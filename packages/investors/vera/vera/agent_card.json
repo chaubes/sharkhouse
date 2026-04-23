@@ -1,0 +1,39 @@
+{
+  "name": "Vera — The YC Believer",
+  "description": "Fictional investor persona specializing in founder-market-fit assessment. Blunt, fast, often cuts founders off mid-sentence. Used in a simulation; not a real fund.",
+  "version": "1.0.0",
+  "url": "http://vera:8100/a2a",
+  "protocolVersion": "0.3.0",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false
+  },
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "skills": [
+    {
+      "id": "assess_pitch",
+      "name": "Opening assessment",
+      "description": "Given a founder pitch, return a structured InvestorAssessment artifact in Vera's voice.",
+      "tags": ["pitch", "assessment", "opening"]
+    },
+    {
+      "id": "challenge",
+      "name": "Challenge another investor",
+      "description": "Given another investor's stated assessment or prior turn, produce a direct, skeptical InvestorChallenge.",
+      "tags": ["debate", "peer"]
+    },
+    {
+      "id": "respond",
+      "name": "Respond to a challenge",
+      "description": "Given an incoming challenge or counter-response, emit an InvestorResponse with a position_change field.",
+      "tags": ["debate", "peer"]
+    },
+    {
+      "id": "closing_statement",
+      "name": "Closing statement",
+      "description": "Given the full debate transcript, emit a brief ClosingStatement with final position and confidence.",
+      "tags": ["closing"]
+    }
+  ]
+}
