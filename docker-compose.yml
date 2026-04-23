@@ -1,7 +1,12 @@
-# Local dev: 7 services + postgres. Production targets HF Spaces (one Space per service).
+# Local dev: 7 services + Postgres. v1 runs fully locally — no Supabase,
+# Vercel, or Cloudflare needed. Compose-internal hostnames (orchestrator,
+# vera, postgres, ...) are how services find each other; only the
+# orchestrator and Postgres are exposed to the host by default.
 #
-# Health checks fire `curl -f /health` so docker-compose can show liveness.
-# Phase 0 runs only stub /health endpoints; real APIs land in Phase 1+.
+# Host port collisions? Override before launching, e.g.:
+#   SHARKHOUSE_HOST_PORT_ORCHESTRATOR=8500 docker compose up
+#
+# Health checks fire `curl -f /health` so docker compose ps shows liveness.
 
 x-build: &python-build
   context: .
@@ -18,7 +23,7 @@ services:
       POSTGRES_PASSWORD: sharkhouse
       POSTGRES_DB: sharkhouse
     ports:
-      - "5432:5432"
+      - "${SHARKHOUSE_HOST_PORT_POSTGRES:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -35,7 +40,7 @@ services:
       PORT: "8000"
     env_file: [".env"]
     ports:
-      - "8000:8000"
+      - "${SHARKHOUSE_HOST_PORT_ORCHESTRATOR:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -45,6 +50,8 @@ services:
       timeout: 3s
       retries: 10
 
+  # Internal-only services: no host port mapping. Reach them via
+  # `docker compose exec mcp curl ...` if you need to debug from outside.
   mcp:
     build: *python-build
     command: ["python", "-m", "mcp_server.main"]
@@ -52,8 +59,7 @@ services:
       <<: *base-env
       PORT: "9000"
     env_file: [".env"]
-    ports:
-      - "9000:9000"
+    expose: ["9000"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
       interval: 5s
@@ -65,7 +71,7 @@ services:
     command: ["python", "-m", "vera"]
     environment: { <<: *base-env, PORT: "8100" }
     env_file: [".env"]
-    ports: ["8100:8100"]
+    expose: ["8100"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8100/health"]
       interval: 5s
@@ -77,7 +83,7 @@ services:
     command: ["python", "-m", "hiro"]
     environment: { <<: *base-env, PORT: "8101" }
     env_file: [".env"]
-    ports: ["8101:8101"]
+    expose: ["8101"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8101/health"]
       interval: 5s
@@ -89,7 +95,7 @@ services:
     command: ["python", "-m", "mira"]
     environment: { <<: *base-env, PORT: "8102" }
     env_file: [".env"]
-    ports: ["8102:8102"]
+    expose: ["8102"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8102/health"]
       interval: 5s
@@ -101,7 +107,7 @@ services:
     command: ["python", "-m", "derek"]
     environment: { <<: *base-env, PORT: "8103" }
     env_file: [".env"]
-    ports: ["8103:8103"]
+    expose: ["8103"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8103/health"]
       interval: 5s
@@ -113,7 +119,7 @@ services:
     command: ["python", "-m", "priya"]
     environment: { <<: *base-env, PORT: "8104" }
     env_file: [".env"]
-    ports: ["8104:8104"]
+    expose: ["8104"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8104/health"]
       interval: 5s
