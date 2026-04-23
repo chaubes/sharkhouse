@@ -31,8 +31,10 @@ COPY --from=builder /app/.next/static ./.next/static
 
 EXPOSE 3000
 
-# Healthcheck via the root page (the SPA shell).
-HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=5 \
-    CMD wget -q -O - http://localhost:3000/ >/dev/null 2>&1 || exit 1
+# Healthcheck via the root page (the SPA shell). node:22-alpine doesn't
+# include curl or wget, so we use node's built-in http module — always
+# present, no external dependency.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
+    CMD node -e "require('http').get('http://localhost:3000/', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
 
 CMD ["node", "server.js"]
