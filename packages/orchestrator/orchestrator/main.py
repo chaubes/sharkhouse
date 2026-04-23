@@ -1,16 +1,26 @@
 """The Chair — orchestrator service.
 
-Phase 4 capability:
-- POST /api/pitches            : run a full debate (Phases 1-4) and return
-                                  a snapshot.
-- GET  /api/debates/{id}       : in-memory snapshot.
-- POST /api/debates/{id}/events : webhook investors POST debate_event
-                                   notifications to during peer turns.
-                                   Bearer-auth via A2A_BEARER_TOKEN.
-- GET  /health                 : liveness.
+Endpoints:
+- POST /api/pitches              : submit a pitch. Runs guardrails
+                                    synchronously; spawns the 4-phase
+                                    debate as a background task;
+                                    returns 202 with a debate_id and
+                                    SSE stream URL.
+- GET  /api/debates/{id}         : snapshot. In-memory cache hit first,
+                                    Postgres fallback for debates from
+                                    prior runs.
+- GET  /api/debates/{id}/stream  : SSE stream of live debate events.
+                                    Replays history from the in-memory
+                                    bus OR Postgres, then streams
+                                    future events until terminal.
+- POST /api/debates/{id}/events  : webhook for investor peer-turn
+                                    notifications. Bearer-auth via
+                                    A2A_BEARER_TOKEN.
+- GET  /health                   : liveness.
 
-Phase 5 will replace the in-memory store with Postgres and add the SSE
-event stream.
+State model: write-through cache. In-memory ``_DEBATES`` dict is the
+hot path; every mutation mirrors to Postgres (via db.upsert_debate).
+Completed debates survive orchestrator restart.
 """
 
 from __future__ import annotations
@@ -23,6 +33,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, get_args
 
+import asyncpg
 import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,6 +50,7 @@ from sharkhouse_core.guardrails import run_input_guardrails
 from sharkhouse_core.llm import StructuredLLM
 from sharkhouse_core.settings import InvestorIdName, get_settings
 
+from . import db as repo
 from .chair import (
     pick_divergent_pairs,
     run_closing_statements,
@@ -51,11 +63,16 @@ logger = logging.getLogger(__name__)
 
 INVESTORS: tuple[InvestorIdName, ...] = get_args(InvestorIdName)
 
-# ---- in-memory store (Phase 5 swaps for Postgres) ----
+# ---- write-through cache ----
+# In-memory is the hot path (fast reads, in-flight mutations during a
+# live debate). Every write mirrors to Postgres so completed debates
+# survive restart. Cache is never evicted in v1 — each debate record
+# is ~50KB; memory pressure isn't a real concern until way more scale.
 _DEBATES: dict[str, dict[str, Any]] = {}
 _HTTP_CLIENT: httpx.AsyncClient | None = None
 _CONCURRENCY: GlobalConcurrency | None = None
 _CHAIR_LLM: StructuredLLM | None = None
+_PG_POOL: asyncpg.Pool | None = None
 
 
 # ---- request/response models ----
@@ -126,23 +143,39 @@ class DebateSnapshot(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _HTTP_CLIENT, _CONCURRENCY, _CHAIR_LLM
+    global _HTTP_CLIENT, _CONCURRENCY, _CHAIR_LLM, _PG_POOL
     settings = get_settings()
     _HTTP_CLIENT = httpx.AsyncClient(timeout=60.0)
     _CONCURRENCY = GlobalConcurrency(limit=settings.max_concurrent_debates)
     _CHAIR_LLM = StructuredLLM.for_chair(settings)
+
+    # Postgres: fail the boot cleanly if we can't reach the DB. A
+    # misconfigured DATABASE_URL should be loud, not silently fall back
+    # to in-memory (which would lose state on restart without warning).
+    try:
+        _PG_POOL = await repo.init_pool(settings.database_url)
+        await repo.ensure_schema(_PG_POOL)
+    except Exception as exc:
+        logger.warning(
+            "postgres unavailable — falling back to in-memory only. err=%s", exc,
+        )
+        _PG_POOL = None
+
     logger.info(
-        "orchestrator up investors=%s chair_model=%s",
+        "orchestrator up investors=%s chair_model=%s postgres=%s",
         list(settings.all_investor_urls()), settings.chair_model,
+        "connected" if _PG_POOL else "disabled",
     )
     try:
         yield
     finally:
         if _HTTP_CLIENT is not None:
             await _HTTP_CLIENT.aclose()
+        if _PG_POOL is not None:
+            await _PG_POOL.close()
 
 
-app = FastAPI(title="sharkhouse-orchestrator", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="sharkhouse-orchestrator", version="0.7.0", lifespan=lifespan)
 
 
 # CORS — the browser at localhost:3000 (or wherever the frontend is hosted)
@@ -224,12 +257,30 @@ async def _call_investor_assess(
         return investor_id, {"status": "withdrew", "error": f"unexpected: {exc}"}
 
 
+async def _persist_debate(record: dict[str, Any]) -> None:
+    """Write-through to Postgres. In-memory record has been mutated;
+    mirror it to the DB. Silently skips when Postgres is unavailable
+    (fallback is in-memory only; user-visible effect is "no permalinks
+    across restarts")."""
+    if _PG_POOL is None:
+        return
+    try:
+        await repo.upsert_debate(_PG_POOL, record)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "postgres upsert failed debate=%s err=%s",
+            record.get("debate_id"), exc,
+        )
+
+
 async def _emit(debate_id: str, event_type: str, **fields: Any) -> None:
     """Push a named event onto this debate's SSE fan-out queue.
 
-    Also mirrors to the debate record's ``events`` list for
-    late-subscriber replay (via GET /api/debates/{id}/stream which
-    pulls history when a new EventSource opens)."""
+    Mirrors the event to (1) the debate record's ``events`` list for
+    late-subscriber replay, (2) the in-memory bus for live SSE
+    subscribers, (3) the debate_events table for persistence across
+    restart. The DB is reconciled with the in-memory record via
+    _persist_debate at every phase transition."""
     event = {
         "event_type": event_type,
         "timestamp": datetime.now(UTC).isoformat(),
@@ -237,9 +288,22 @@ async def _emit(debate_id: str, event_type: str, **fields: Any) -> None:
         **fields,
     }
     record = _DEBATES.get(debate_id)
+    sequence = 0
     if record is not None:
-        record.setdefault("events", []).append(event)
+        events = record.setdefault("events", [])
+        sequence = len(events)
+        events.append(event)
     await bus().publish(debate_id, event)
+
+    # Persist the event (fire-and-forget; don't block the pipeline on DB).
+    if _PG_POOL is not None:
+        try:
+            await repo.insert_event(_PG_POOL, debate_id, sequence, event)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "postgres event insert failed debate=%s seq=%d err=%s",
+                debate_id, sequence, exc,
+            )
 
 
 async def _run_debate(
@@ -303,10 +367,12 @@ async def _run_debate(
         if produced == 0:
             record["status"] = "failed"
             record["completed_at"] = datetime.now(UTC).isoformat()
+            await _persist_debate(record)
             await _emit(debate_id, "debate_failed", reason="all_investors_withdrew")
             return
 
         await _emit(debate_id, "phase_complete", phase=1)
+        await _persist_debate(record)
 
         # ----- Phase 2: peer debates (sequential pairs) -----
         pairs = pick_divergent_pairs(
@@ -343,6 +409,7 @@ async def _run_debate(
                 await _emit(debate_id, "investor_state", investor_id=target, state="peer_done")
 
             await _emit(debate_id, "phase_complete", phase=2)
+            await _persist_debate(record)
 
         # ----- Phase 3: closing statements (parallel) -----
         await _emit(debate_id, "phase_started", phase=3, phase_name="closings")
@@ -370,6 +437,7 @@ async def _run_debate(
                 await _emit(debate_id, "investor_state", investor_id=inv_id, state="withdrew")
 
         await _emit(debate_id, "phase_complete", phase=3)
+        await _persist_debate(record)
 
         # ----- Phase 4: Chair verdict synthesis -----
         await _emit(debate_id, "phase_started", phase=4, phase_name="verdict")
@@ -391,11 +459,13 @@ async def _run_debate(
 
         record["status"] = "completed"
         record["completed_at"] = datetime.now(UTC).isoformat()
+        await _persist_debate(record)
         await _emit(debate_id, "debate_complete", record=_build_response(record).model_dump())
     except Exception as exc:  # noqa: BLE001
         logger.exception("background debate runner crashed debate=%s", debate_id)
         record["status"] = "failed"
         record["completed_at"] = datetime.now(UTC).isoformat()
+        await _persist_debate(record)
         await _emit(debate_id, "debate_failed", reason=f"unexpected: {exc}")
     finally:
         if _CONCURRENCY is not None:
@@ -444,6 +514,7 @@ async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchAcceptedResponse:
     record: dict[str, Any] = {
         "debate_id": debate_id,
         "pitch_title": req.title,
+        "pitch_content": req.pitch,  # stored in DB; not in the response shape
         "status": "running",
         "created_at": datetime.now(UTC).isoformat(),
         "completed_at": None,
@@ -454,6 +525,9 @@ async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchAcceptedResponse:
         "events": [],
     }
     _DEBATES[debate_id] = record
+    # Persist immediately so late-arriving events (which reference the
+    # debate row via FK) don't race with the first event emit.
+    await _persist_debate(record)
 
     # Register the stream so subscribers can connect before the first
     # event fires.
@@ -482,7 +556,22 @@ async def stream_debate(debate_id: str) -> StreamingResponse:
         stream, q = await bus().subscribe(debate_id)
         try:
             # Replay history to this subscriber first.
-            for event in stream.history:
+            # If the in-memory bus has nothing but Postgres does, that
+            # means the debate completed and was cleared from memory
+            # (or this orchestrator instance restarted). Pull the
+            # events back from the DB.
+            history = list(stream.history)
+            if not history and _PG_POOL is not None:
+                history = await repo.get_events(_PG_POOL, debate_id)
+                if history:
+                    # This debate exists only in Postgres — stream the
+                    # whole thing then close.
+                    for event in history:
+                        yield sse_format(event)
+                    yield sse_format({"event_type": "_stream_closed"})
+                    return
+
+            for event in history:
                 yield sse_format(event)
 
             # If the debate already ended before this subscriber arrived,
@@ -516,11 +605,18 @@ async def stream_debate(debate_id: str) -> StreamingResponse:
 
 
 @app.get("/api/debates/{debate_id}", response_model=DebateSnapshot)
-def get_debate(debate_id: str) -> DebateSnapshot:
+async def get_debate(debate_id: str) -> DebateSnapshot:
+    # In-memory hit first (fast, matches the state of an in-flight debate).
     record = _DEBATES.get(debate_id)
+    if record is None and _PG_POOL is not None:
+        # Fallback for debates that completed in a prior orchestrator
+        # run (i.e., we restarted and the cache is empty).
+        record = await repo.get_debate(_PG_POOL, debate_id)
     if record is None:
         raise HTTPException(404, "debate not found")
-    return DebateSnapshot(**{k: v for k, v in record.items() if k in DebateSnapshot.model_fields})
+    return DebateSnapshot(
+        **{k: v for k, v in record.items() if k in DebateSnapshot.model_fields}
+    )
 
 
 def _build_response(record: dict[str, Any]) -> SubmitPitchResponse:

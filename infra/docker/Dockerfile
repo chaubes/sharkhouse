@@ -21,6 +21,8 @@ WORKDIR /app
 # Copy workspace manifests first for layer caching.
 COPY pyproject.toml uv.lock /app/
 COPY packages/ /app/packages/
+# Schema SQL is loaded at orchestrator boot via db.ensure_schema().
+COPY infra/ /app/infra/
 
 RUN uv sync --frozen --all-packages --no-dev
 
