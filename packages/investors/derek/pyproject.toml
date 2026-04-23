@@ -6,6 +6,10 @@ requires-python = ">=3.12"
 dependencies = [
     "sharkhouse-core",
     "sharkhouse-investor-template",
+    # Derek is implemented with Google ADK to showcase A2A's framework-
+    # agnostic interop. LiteLLM lets ADK talk to OpenAI instead of Gemini.
+    "google-adk>=1.31,<2.0",
+    "litellm>=1.50",
 ]
 
 [project.scripts]

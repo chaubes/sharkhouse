@@ -6,6 +6,12 @@ requires-python = ">=3.12"
 dependencies = [
     "sharkhouse-core",
     "sharkhouse-investor-template",
+    # Hiro is implemented with LangGraph's ReAct prebuilt to showcase
+    # A2A's framework-agnostic interop. Same agent card, same skills,
+    # different internals from Vera/Mira/Priya/Derek.
+    "langgraph>=1.0",
+    "langchain-openai>=1.0",
+    "langchain-mcp-adapters>=0.2",
 ]
 
 [project.scripts]

@@ -132,8 +132,15 @@ def run_investor(
     default_port: int,
     card_json_path: Path,
     public_url: str | None = None,
+    executor: AgentExecutor | None = None,
 ) -> None:
-    """Boot a uvicorn server for an investor persona."""
+    """Boot a uvicorn server for an investor persona.
+
+    ``executor`` lets a persona plug in a framework-specific
+    AgentExecutor — e.g., LangGraphInvestorExecutor for Hiro,
+    ADKInvestorExecutor for Derek. Defaults to the direct-OpenAI
+    InvestorExecutor if omitted.
+    """
     # Load .env into os.environ for local-dev runs (compose uses env_file).
     try:
         from dotenv import load_dotenv
@@ -149,7 +156,12 @@ def run_investor(
         f"INVESTOR_URL_{persona.investor_id.upper()}",
         f"http://{persona.investor_id}:{port}",
     )
-    app = build_app(persona, public_url=resolved_url, card_json_path=card_json_path)
+    app = build_app(
+        persona,
+        public_url=resolved_url,
+        card_json_path=card_json_path,
+        executor=executor,
+    )
     uvicorn.run(
         app,
         host="0.0.0.0",  # noqa: S104 — container service

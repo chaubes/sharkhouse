@@ -25,10 +25,12 @@ from a2a.helpers import (
     get_message_text,
     new_task_from_user_message,
     new_text_artifact,
+    new_text_message,
 )
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 from a2a.server.tasks import TaskUpdater
+from a2a.types import Role
 from sharkhouse_core.budgets import BudgetExceeded, BudgetLimits, DebateBudget
 from sharkhouse_core.events import post_debate_event
 from sharkhouse_core.llm import StructuredLLM, StructuredOutputError
@@ -86,11 +88,17 @@ class InvestorExecutor(AgentExecutor):
         updater = TaskUpdater(event_queue, task_id=task_id, context_id=context_id)
         await updater.start_work()
 
+        def _fail_msg(text: str) -> Any:
+            # TaskUpdater.failed expects an a2a Message proto, not a
+            # raw string — hit by the LangGraph executor's first
+            # failure path otherwise.
+            return new_text_message(text=text, role=Role.ROLE_AGENT)
+
         try:
             envelope = self._parse_envelope(context)
         except ValueError as exc:
             logger.warning("invalid envelope investor=%s err=%s", self.persona.investor_id, exc)
-            await updater.failed(message=f"invalid envelope: {exc}")
+            await updater.failed(message=_fail_msg(f"invalid envelope: {exc}"))
             return
 
         skill = envelope.get("skill")
@@ -109,19 +117,19 @@ class InvestorExecutor(AgentExecutor):
             elif skill == SKILL_INITIATE:
                 artifact = await self._handle_initiate(envelope, budget, debate_id)
             else:
-                await updater.failed(message=f"unknown skill: {skill!r}")
+                await updater.failed(message=_fail_msg(f"unknown skill: {skill!r}"))
                 return
         except BudgetExceeded as exc:
             logger.warning("budget exceeded investor=%s kind=%s", self.persona.investor_id, exc.kind)
-            await updater.failed(message=f"budget_exceeded:{exc.kind}")
+            await updater.failed(message=_fail_msg(f"budget_exceeded:{exc.kind}"))
             return
         except StructuredOutputError as exc:
             logger.exception("structured output failed investor=%s skill=%s", self.persona.investor_id, skill)
-            await updater.failed(message=f"structured_output_failed: {exc}")
+            await updater.failed(message=_fail_msg(f"structured_output_failed: {exc}"))
             return
         except Exception as exc:  # noqa: BLE001
             logger.exception("executor crashed investor=%s skill=%s", self.persona.investor_id, skill)
-            await updater.failed(message=f"unexpected: {exc}")
+            await updater.failed(message=_fail_msg(f"unexpected: {exc}"))
             return
 
         await self._publish_artifact(updater, skill, artifact)
