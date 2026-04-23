@@ -126,5 +126,28 @@ services:
       timeout: 3s
       retries: 10
 
+  # Next.js frontend. The browser fetches the orchestrator at the
+  # HOST-mapped port (NEXT_PUBLIC_ORCHESTRATOR_URL), not the
+  # compose-internal one — that env value is baked in at build time.
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_ORCHESTRATOR_URL: ${NEXT_PUBLIC_ORCHESTRATOR_URL:-http://localhost:8000}
+    environment:
+      NEXT_PUBLIC_ORCHESTRATOR_URL: ${NEXT_PUBLIC_ORCHESTRATOR_URL:-http://localhost:8000}
+      PORT: "3000"
+    ports:
+      - "${SHARKHOUSE_HOST_PORT_FRONTEND:-3000}:3000"
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://localhost:3000/ >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres-data:

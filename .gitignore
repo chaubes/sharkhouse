@@ -23,8 +23,12 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# Python build artefacts only — lib/ and lib64/ collide with project
+# dirs (e.g. frontend/lib), so scope them to virtualenv layouts.
+.venv/lib/
+.venv/lib64/
+venv/lib/
+venv/lib64/
 parts/
 sdist/
 var/

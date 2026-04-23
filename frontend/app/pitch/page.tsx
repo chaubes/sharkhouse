@@ -1,0 +1,186 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { submitPitch } from "@/lib/api";
+
+const SAMPLES: Record<string, { title: string; body: string }> = {
+  toothbase: {
+    title: "ToothBase — dental CRM",
+    body: `Company: ToothBase
+
+We're building an AI-powered patient relationship CRM specifically for solo and small-group dental practices. Today, dentists rely on generic medical CRMs (Dentrix, Open Dental) that were built in the 2000s, are clunky, and treat every patient interaction the same.
+
+What we do: ToothBase ingests appointment notes, intake forms, and insurance correspondence, and produces a per-patient timeline ("six-month follow-up overdue", "complained about cold sensitivity in March", "asked about whitening twice this year"). The hygienist sees the relevant history before the patient sits down. We auto-draft recall messages tuned to each patient's history.
+
+Founder: I'm a former product manager at a dental insurance startup. I worked closely with two of the largest dental software companies on integrations. I am not a dentist. My co-founder is a software engineer out of Stripe.
+
+Market: There are ~200,000 dental practices in the US. We target the ~70,000 solo and 2-doctor practices first. Estimated TAM: $5B.
+
+Traction: We have signed 4 paying practices in beta at $300/month each. Two more in active pilot.
+
+Ask: Raising a $1.2M pre-seed at $8M post.`,
+  },
+  pulseforge: {
+    title: "Pulseforge — auto-rollback observability",
+    body: `Company: Pulseforge
+
+Pulseforge is a developer-first observability tool that turns API performance regressions into automated rollback decisions. We sit between your CI/CD system and your production traffic, watching every deploy and triggering an automatic revert if p95 latency or error rate crosses a threshold within the first 10 minutes post-deploy.
+
+Why now: Code generation tools have made it 3x faster to ship and roughly 1.5x more likely to regress. Teams ship more, monitor less, and the gap widens. We close the loop.
+
+Founder team: I (CEO) was the third engineer at LaunchDarkly and led the infra team at a 200-person dev tools company through Series C. My CTO co-founder built the autoscaling system at a major cloud provider.
+
+Unit economics (real, signed contracts):
+- ARR: $480k across 12 customers
+- ACV: $40k
+- CAC: ~$8k (mostly direct outbound)
+- Gross margin: 78%
+- Net revenue retention: 142% (1 year cohort)
+
+Traction velocity: $0 -> $480k ARR in 11 months.
+
+Market: Observability is a $14B market growing 22% annually. We specifically target the rollback-decisioning slice — call it $1.5B.
+
+Ask: $6M Series A at $30M post. Lead committed; raising the rest.`,
+  },
+  pawsome: {
+    title: "Pawsome — pet products platform",
+    body: `Company: Pawsome
+
+We're disrupting the pet industry with an AI-powered platform that connects pet owners with the perfect products and services for their furry friends. The pet care market is a $200B opportunity globally, growing 8% per year, and we're going to capture a meaningful share.
+
+Our AI matches pet owners with curated recommendations — food, toys, grooming, vet referrals. We have a freemium model with premium tiers unlocking deeper personalization.
+
+Team: I have a background in marketing and have always loved animals. My co-founder is an experienced operator. We're building a world-class team.
+
+Status: We have a landing page and a Notion roadmap. We've validated the idea with 30 pet owners (informal survey).
+
+Ask: $500k pre-seed.`,
+  },
+};
+
+export default function PitchPage() {
+  const router = useRouter();
+  const [pitch, setPitch] = useState("");
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const charCount = pitch.length;
+  const valid = charCount >= 200 && charCount <= 5000 && !busy;
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!valid) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await submitPitch({ pitch, title: title || undefined });
+      router.push(`/debate/${result.debate_id}?prefetch=1`);
+      // The debate response is large; stash it on session storage so the
+      // debate page can render immediately without a second round-trip.
+      sessionStorage.setItem(`debate:${result.debate_id}`, JSON.stringify(result));
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  function loadSample(key: keyof typeof SAMPLES) {
+    setPitch(SAMPLES[key].body);
+    setTitle(SAMPLES[key].title);
+  }
+
+  return (
+    <div className="max-w-3xl mx-auto px-6 py-12">
+      <h1 className="text-3xl font-bold mb-2">Submit your pitch</h1>
+      <p className="text-slate-400 mb-8">
+        200–5,000 characters. Plain text. The sharks will read it independently,
+        debate it peer-to-peer, then deliver a verdict.
+      </p>
+
+      <div className="mb-6">
+        <div className="text-xs text-slate-500 mb-2">or load a sample:</div>
+        <div className="flex flex-wrap gap-2">
+          {Object.entries(SAMPLES).map(([key, sample]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => loadSample(key as keyof typeof SAMPLES)}
+              className="text-xs px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded transition"
+            >
+              {sample.title}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <form onSubmit={onSubmit} className="space-y-4">
+        <div>
+          <label className="block text-sm text-slate-400 mb-1" htmlFor="title">
+            Title (optional)
+          </label>
+          <input
+            id="title"
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={200}
+            disabled={busy}
+            placeholder="e.g. Pulseforge Series A"
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-amber-400/50"
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm text-slate-400 mb-1" htmlFor="pitch">
+            Pitch{" "}
+            <span
+              className={`text-xs font-mono ${
+                charCount < 200
+                  ? "text-rose-400"
+                  : charCount > 5000
+                    ? "text-rose-400"
+                    : "text-slate-500"
+              }`}
+            >
+              {charCount}/5000
+            </span>
+          </label>
+          <textarea
+            id="pitch"
+            value={pitch}
+            onChange={(e) => setPitch(e.target.value)}
+            rows={16}
+            maxLength={5000}
+            disabled={busy}
+            placeholder="Company, problem, solution, traction, ask…"
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 font-mono text-sm focus:outline-none focus:border-amber-400/50"
+          />
+        </div>
+
+        {error && (
+          <div className="text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-3 py-2">
+            {error}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between pt-2">
+          <span className="text-xs text-slate-500">
+            {busy
+              ? "the sharks are debating · 60–90 seconds"
+              : "this will hit OpenAI; ~$0.05 per debate"}
+          </span>
+          <button
+            type="submit"
+            disabled={!valid}
+            className="px-6 py-2.5 bg-amber-400 text-slate-900 font-semibold rounded-lg hover:bg-amber-300 transition disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            {busy ? "Debating…" : "Pitch the sharks →"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

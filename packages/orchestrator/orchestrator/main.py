@@ -25,6 +25,7 @@ from typing import Any, get_args
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sharkhouse_core.a2a_client import InvestorCallError, call_investor_skill
 from sharkhouse_core.budgets import (
@@ -106,7 +107,27 @@ async def lifespan(app: FastAPI):
             await _HTTP_CLIENT.aclose()
 
 
-app = FastAPI(title="sharkhouse-orchestrator", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="sharkhouse-orchestrator", version="0.6.0", lifespan=lifespan)
+
+
+# CORS — the browser at localhost:3000 (or wherever the frontend is hosted)
+# needs to POST cross-origin to this orchestrator. SHARKHOUSE_CORS_ORIGINS
+# is comma-separated; default covers the v1 local docker setup.
+_cors_origins = [
+    o.strip()
+    for o in os.environ.get(
+        "SHARKHOUSE_CORS_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    ).split(",")
+    if o.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
+)
 
 
 # ---- routes ----
