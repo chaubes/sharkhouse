@@ -1,0 +1,27 @@
+# Don't ship source secrets or local state into images
+.env
+.env.local
+.env.*.local
+.git/
+.gitignore
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+node_modules/
+.next/
+.vercel/
+.DS_Store
+data/postgres/
+.langsmith/
+traces/
+.claude/
+.cursor/
+README.md
+docs/
+eval/
+samples/
+spec.md
+spec.md

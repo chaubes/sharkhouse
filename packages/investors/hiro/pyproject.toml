@@ -1,0 +1,19 @@
+[project]
+name = "sharkhouse-hiro"
+version = "0.0.1"
+description = "Hiro — The Deep-Tech Skeptic. Defensibility-obsessed."
+requires-python = ">=3.12"
+dependencies = [
+    "sharkhouse-core",
+    "sharkhouse-investor-template",
+]
+
+[project.scripts]
+sharkhouse-hiro = "hiro.__main__:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["hiro"]

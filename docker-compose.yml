@@ -1,0 +1,124 @@
+# Local dev: 7 services + postgres. Production targets HF Spaces (one Space per service).
+#
+# Health checks fire `curl -f /health` so docker-compose can show liveness.
+# Phase 0 runs only stub /health endpoints; real APIs land in Phase 1+.
+
+x-build: &python-build
+  context: .
+  dockerfile: infra/docker/Dockerfile
+
+x-base-env: &base-env
+  PYTHONUNBUFFERED: "1"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: sharkhouse
+      POSTGRES_PASSWORD: sharkhouse
+      POSTGRES_DB: sharkhouse
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sharkhouse -d sharkhouse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  orchestrator:
+    build: *python-build
+    command: ["python", "-m", "orchestrator.main"]
+    environment:
+      <<: *base-env
+      PORT: "8000"
+    env_file: [".env"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mcp:
+    build: *python-build
+    command: ["python", "-m", "mcp_server.main"]
+    environment:
+      <<: *base-env
+      PORT: "9000"
+    env_file: [".env"]
+    ports:
+      - "9000:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  vera:
+    build: *python-build
+    command: ["python", "-m", "vera"]
+    environment: { <<: *base-env, PORT: "8100" }
+    env_file: [".env"]
+    ports: ["8100:8100"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8100/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  hiro:
+    build: *python-build
+    command: ["python", "-m", "hiro"]
+    environment: { <<: *base-env, PORT: "8101" }
+    env_file: [".env"]
+    ports: ["8101:8101"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8101/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mira:
+    build: *python-build
+    command: ["python", "-m", "mira"]
+    environment: { <<: *base-env, PORT: "8102" }
+    env_file: [".env"]
+    ports: ["8102:8102"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8102/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  derek:
+    build: *python-build
+    command: ["python", "-m", "derek"]
+    environment: { <<: *base-env, PORT: "8103" }
+    env_file: [".env"]
+    ports: ["8103:8103"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8103/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  priya:
+    build: *python-build
+    command: ["python", "-m", "priya"]
+    environment: { <<: *base-env, PORT: "8104" }
+    env_file: [".env"]
+    ports: ["8104:8104"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8104/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

@@ -1,0 +1,18 @@
+[project]
+name = "sharkhouse-investor-template"
+version = "0.0.1"
+description = "Shared base code for investor agents — executor, LangGraph skeleton, peer client."
+requires-python = ">=3.12"
+dependencies = [
+    "sharkhouse-core",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["investor_template"]

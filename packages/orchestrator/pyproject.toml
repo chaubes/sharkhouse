@@ -1,0 +1,22 @@
+[project]
+name = "sharkhouse-orchestrator"
+version = "0.0.1"
+description = "The Chair — phase controller, SSE relay, verdict synthesizer."
+requires-python = ">=3.12"
+dependencies = [
+    "sharkhouse-core",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sse-starlette>=2.1",
+    "asyncpg>=0.29",
+]
+
+[project.scripts]
+sharkhouse-orchestrator = "orchestrator.main:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["orchestrator"]

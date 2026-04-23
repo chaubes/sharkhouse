@@ -1,0 +1,59 @@
+[project]
+name = "sharkhouse"
+version = "0.0.1"
+description = "Public agentic web app where five AI investor personas debate startup pitches over peer-to-peer A2A."
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Saurabh Chaubey" }]
+license = { text = "MIT" }
+dependencies = []
+
+[tool.uv.workspace]
+members = [
+    "packages/core",
+    "packages/orchestrator",
+    "packages/mcp_tools",
+    "packages/cli",
+    "packages/investors/_template",
+    "packages/investors/vera",
+    "packages/investors/hiro",
+    "packages/investors/mira",
+    "packages/investors/derek",
+    "packages/investors/priya",
+]
+
+[tool.uv.sources]
+sharkhouse-core = { workspace = true }
+sharkhouse-investor-template = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5.0",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pre-commit>=3.7",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "SIM"]
+ignore = ["UP042"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["B011"]
+
+[tool.pytest.ini_options]
+testpaths = ["packages"]
+python_files = ["test_*.py"]
+asyncio_mode = "auto"
+addopts = "-ra"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true
