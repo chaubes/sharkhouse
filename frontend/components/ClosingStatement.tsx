@@ -1,4 +1,6 @@
 import {
+  FRAMEWORK_COLOUR,
+  INVESTOR_FRAMEWORK,
   INVESTOR_NAMES,
   PERSONA_BORDER,
   PERSONA_TEXT,
@@ -8,17 +10,20 @@ import {
   type Position,
 } from "@/lib/api";
 import { PositionBadge } from "./PositionBadge";
+import { Typewriter } from "./Typewriter";
 
 export function ClosingStatementCard({
   investorId,
   closing,
   openingPosition,
   index,
+  instant = false,
 }: {
   investorId: InvestorId;
   closing: ClosingOrWithdrawn;
   openingPosition?: Position;
   index: number;
+  instant?: boolean;
 }) {
   const delay = `${index * 80}ms`;
 
@@ -50,9 +55,12 @@ export function ClosingStatementCard({
       style={{ animationDelay: delay }}
     >
       <div className="flex items-center justify-between mb-3">
-        <span className={`font-semibold ${PERSONA_TEXT[investorId]}`}>
-          {INVESTOR_NAMES[investorId]}
-        </span>
+        <div className="flex flex-col gap-1">
+          <span className={`font-semibold ${PERSONA_TEXT[investorId]}`}>
+            {INVESTOR_NAMES[investorId]}
+          </span>
+          <ClosingFrameworkTag investorId={investorId} />
+        </div>
         <PositionBadge
           position={closing.final_position}
           confidence={closing.confidence}
@@ -72,8 +80,21 @@ export function ClosingStatementCard({
       </div>
 
       <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-line">
-        {closing.narrative}
+        <Typewriter text={closing.narrative} instant={instant} />
       </p>
     </div>
+  );
+}
+
+function ClosingFrameworkTag({ investorId }: { investorId: InvestorId }) {
+  const fmwk = INVESTOR_FRAMEWORK[investorId];
+  const cls = FRAMEWORK_COLOUR[fmwk] || "text-slate-400 bg-slate-800/40 border-slate-700/40";
+  return (
+    <span
+      className={`text-[10px] w-fit px-1.5 py-0.5 rounded border font-mono ${cls}`}
+      title={`Built on ${fmwk}`}
+    >
+      {fmwk}
+    </span>
   );
 }

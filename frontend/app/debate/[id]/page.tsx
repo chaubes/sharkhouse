@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  FRAMEWORK_COLOUR,
   INVESTOR_ARCHETYPES,
+  INVESTOR_FRAMEWORK,
   INVESTOR_NAMES,
   PERSONA_BORDER,
   PERSONA_TEXT,
@@ -39,6 +41,24 @@ function debateReducer(state: DebateLiveState, action: Action): DebateLiveState 
 export default function DebatePage({ params }: { params: Promise<{ id: string }> }) {
   const [debateId, setDebateId] = useState<string | null>(null);
   const [state, dispatch] = useReducer(debateReducer, INITIAL_STATE);
+  // If the debate turns out to have already been complete at page-load
+  // (permalink reload), skip typewriter animations — replaying a 90-second
+  // type-out for a finished debate is not the vibe. Detect via wall-clock:
+  // if `debate_complete` lands within ~1.2s of mount, it's a reload.
+  const mountTimeRef = useRef<number>(0);
+  const [instant, setInstant] = useState(false);
+
+  useEffect(() => {
+    mountTimeRef.current = performance.now();
+  }, []);
+
+  useEffect(() => {
+    if (state.live_complete && !instant) {
+      if (performance.now() - mountTimeRef.current < 1200) {
+        setInstant(true);
+      }
+    }
+  }, [state.live_complete, instant]);
 
   useEffect(() => {
     params.then((p) => setDebateId(p.id));
@@ -100,6 +120,7 @@ export default function DebatePage({ params }: { params: Promise<{ id: string }>
                     investorId={id}
                     assessment={assessment}
                     index={i}
+                    instant={instant}
                   />
                 );
               }
@@ -121,7 +142,7 @@ export default function DebatePage({ params }: { params: Promise<{ id: string }>
           )}
           <div className="space-y-3">
             {state.peer_debate_turns.map((t, i) => (
-              <PeerTurnCard key={i} turn={t} index={i} />
+              <PeerTurnCard key={i} turn={t} index={i} instant={instant} />
             ))}
           </div>
           {state.live_peer_pair_active && (
@@ -157,6 +178,7 @@ export default function DebatePage({ params }: { params: Promise<{ id: string }>
                       opening && isAssessment(opening) ? opening.position : undefined
                     }
                     index={i}
+                    instant={instant}
                   />
                 );
               }
@@ -274,18 +296,32 @@ function InvestorLiveBar({ state }: { state: DebateLiveState }) {
         const label = STATE_LABEL[live];
         const isActive = state.live_peer_pair_active?.includes(id);
         const verdictHint = verdictOf(state, id);
+        const fmwk = INVESTOR_FRAMEWORK[id];
+        const fmwkCls =
+          FRAMEWORK_COLOUR[fmwk] ||
+          "text-slate-400 bg-slate-800/40 border-slate-700/40";
         return (
           <div
             key={id}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded border ${
+            className={`flex flex-col gap-1 px-3 py-1.5 rounded border ${
               isActive ? `${PERSONA_BORDER[id]} bg-slate-900/60` : "border-slate-800/50"
             } transition`}
           >
-            <span className={`font-semibold text-sm ${PERSONA_TEXT[id]}`}>
-              {INVESTOR_NAMES[id]}
+            <div className="flex items-center gap-2">
+              <span className={`font-semibold text-sm ${PERSONA_TEXT[id]}`}>
+                {INVESTOR_NAMES[id]}
+              </span>
+              <span className={`text-xs ${label.cls}`}>{label.label}</span>
+              {verdictHint && (
+                <span className="text-xs text-slate-500">· {verdictHint}</span>
+              )}
+            </div>
+            <span
+              className={`text-[10px] w-fit px-1.5 py-0.5 rounded border font-mono ${fmwkCls}`}
+              title={`Built on ${fmwk}`}
+            >
+              {fmwk}
             </span>
-            <span className={`text-xs ${label.cls}`}>{label.label}</span>
-            {verdictHint && <span className="text-xs text-slate-500">· {verdictHint}</span>}
           </div>
         );
       })}
@@ -331,7 +367,10 @@ function ThinkingCard({
           <div className={`font-semibold ${PERSONA_TEXT[investorId]}`}>
             {INVESTOR_NAMES[investorId]}
           </div>
-          <div className="text-xs text-slate-500">{INVESTOR_ARCHETYPES[investorId]}</div>
+          <div className="text-xs text-slate-500 flex items-center gap-2">
+            <span>{INVESTOR_ARCHETYPES[investorId]}</span>
+            <ThinkingFrameworkTag investorId={investorId} />
+          </div>
         </div>
         <span className="text-xs text-slate-600 italic">{text}</span>
       </div>
@@ -341,5 +380,18 @@ function ThinkingCard({
         <div className="h-3 bg-slate-800/60 rounded w-3/6" />
       </div>
     </div>
+  );
+}
+
+function ThinkingFrameworkTag({ investorId }: { investorId: InvestorId }) {
+  const fmwk = INVESTOR_FRAMEWORK[investorId];
+  const cls = FRAMEWORK_COLOUR[fmwk] || "text-slate-400 bg-slate-800/40 border-slate-700/40";
+  return (
+    <span
+      className={`text-[10px] px-1.5 py-0.5 rounded border font-mono ${cls}`}
+      title={`Built on ${fmwk}`}
+    >
+      {fmwk}
+    </span>
   );
 }

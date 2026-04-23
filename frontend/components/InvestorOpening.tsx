@@ -1,5 +1,7 @@
 import {
+  FRAMEWORK_COLOUR,
   INVESTOR_ARCHETYPES,
+  INVESTOR_FRAMEWORK,
   INVESTOR_NAMES,
   PERSONA_BORDER,
   PERSONA_TEXT,
@@ -8,15 +10,18 @@ import {
   type InvestorId,
 } from "@/lib/api";
 import { PositionBadge } from "./PositionBadge";
+import { Typewriter } from "./Typewriter";
 
 export function InvestorOpening({
   investorId,
   assessment,
   index,
+  instant = false,
 }: {
   investorId: InvestorId;
   assessment: AssessmentOrWithdrawn;
   index: number;
+  instant?: boolean;
 }) {
   const delay = `${index * 80}ms`;
 
@@ -49,13 +54,16 @@ export function InvestorOpening({
           <div className={`font-semibold ${PERSONA_TEXT[investorId]}`}>
             {INVESTOR_NAMES[investorId]}
           </div>
-          <div className="text-xs text-slate-500">{INVESTOR_ARCHETYPES[investorId]}</div>
+          <div className="text-xs text-slate-500 flex items-center gap-2">
+            <span>{INVESTOR_ARCHETYPES[investorId]}</span>
+            <FrameworkTag investorId={investorId} />
+          </div>
         </div>
         <PositionBadge position={assessment.position} confidence={assessment.confidence} />
       </div>
 
       <p className="text-sm text-slate-300 leading-relaxed mb-4 whitespace-pre-line">
-        {assessment.reasoning}
+        <Typewriter text={assessment.reasoning} instant={instant} />
       </p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -81,5 +89,18 @@ export function InvestorOpening({
         </div>
       </div>
     </div>
+  );
+}
+
+function FrameworkTag({ investorId }: { investorId: InvestorId }) {
+  const fmwk = INVESTOR_FRAMEWORK[investorId];
+  const cls = FRAMEWORK_COLOUR[fmwk] || "text-slate-400 bg-slate-800/40 border-slate-700/40";
+  return (
+    <span
+      className={`text-[10px] px-1.5 py-0.5 rounded border font-mono ${cls}`}
+      title={`Built on ${fmwk}`}
+    >
+      {fmwk}
+    </span>
   );
 }

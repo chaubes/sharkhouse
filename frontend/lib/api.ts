@@ -176,6 +176,20 @@ export const INVESTOR_ARCHETYPES: Record<InvestorId, string> = {
   priya: "The Mission Investor",
 };
 
+export const INVESTOR_FRAMEWORK: Record<InvestorId, string> = {
+  vera: "OpenAI SDK",
+  hiro: "LangGraph",
+  mira: "OpenAI SDK",
+  derek: "Google ADK",
+  priya: "OpenAI SDK",
+};
+
+export const FRAMEWORK_COLOUR: Record<string, string> = {
+  "OpenAI SDK": "text-emerald-400/80 bg-emerald-500/10 border-emerald-500/20",
+  LangGraph: "text-sky-400/90 bg-sky-500/10 border-sky-500/20",
+  "Google ADK": "text-fuchsia-400/90 bg-fuchsia-500/10 border-fuchsia-500/20",
+};
+
 export const POSITION_COLOURS: Record<Position, string> = {
   invest: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
   pass: "text-rose-400 bg-rose-500/10 border-rose-500/30",

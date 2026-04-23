@@ -1,4 +1,6 @@
 import {
+  FRAMEWORK_COLOUR,
+  INVESTOR_FRAMEWORK,
   INVESTOR_NAMES,
   PERSONA_TEXT,
   isChallenge,
@@ -6,6 +8,7 @@ import {
   type PeerTurn,
   type PositionChange,
 } from "@/lib/api";
+import { Typewriter } from "./Typewriter";
 
 const POSITION_CHANGE_BADGE: Record<PositionChange, { label: string; cls: string }> = {
   hold: { label: "held", cls: "bg-slate-700/40 text-slate-300" },
@@ -17,9 +20,11 @@ const POSITION_CHANGE_BADGE: Record<PositionChange, { label: string; cls: string
 export function PeerTurnCard({
   turn,
   index,
+  instant = false,
 }: {
   turn: PeerTurn;
   index: number;
+  instant?: boolean;
 }) {
   const delay = `${index * 100}ms`;
 
@@ -31,14 +36,16 @@ export function PeerTurnCard({
         className="border border-rose-500/30 bg-rose-500/5 rounded-lg p-5 animate-fade-in-up"
         style={{ animationDelay: delay }}
       >
-        <div className="flex items-center gap-2 mb-3 text-sm">
+        <div className="flex items-center gap-2 mb-3 text-sm flex-wrap">
           <span className={`font-semibold ${PERSONA_TEXT[speaker]}`}>
             {INVESTOR_NAMES[speaker]}
           </span>
+          <SpeakerFrameworkTag investorId={speaker} />
           <span className="text-rose-400">⤳ challenges</span>
           <span className={`font-semibold ${PERSONA_TEXT[target]}`}>
             {INVESTOR_NAMES[target]}
           </span>
+          <SpeakerFrameworkTag investorId={target} />
           <span className="ml-auto text-xs text-slate-500 font-mono">
             turn {index + 1}
           </span>
@@ -51,7 +58,7 @@ export function PeerTurnCard({
           </ul>
         )}
         <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-line">
-          {turn.narrative}
+          <Typewriter text={turn.narrative} instant={instant} />
         </p>
       </div>
     );
@@ -66,14 +73,16 @@ export function PeerTurnCard({
       className="border border-slate-700/50 bg-slate-900/40 rounded-lg p-5 animate-fade-in-up"
       style={{ animationDelay: delay }}
     >
-      <div className="flex items-center gap-2 mb-3 text-sm">
+      <div className="flex items-center gap-2 mb-3 text-sm flex-wrap">
         <span className={`font-semibold ${PERSONA_TEXT[speaker]}`}>
           {INVESTOR_NAMES[speaker]}
         </span>
+        <SpeakerFrameworkTag investorId={speaker} />
         <span className="text-slate-400">→ responds to</span>
         <span className={`font-semibold ${PERSONA_TEXT[target]}`}>
           {INVESTOR_NAMES[target]}
         </span>
+        <SpeakerFrameworkTag investorId={target} />
         <span className={`ml-2 text-xs px-2 py-0.5 rounded ${change.cls}`}>
           {change.label}
         </span>
@@ -82,8 +91,21 @@ export function PeerTurnCard({
         </span>
       </div>
       <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-line">
-        {turn.narrative}
+        <Typewriter text={turn.narrative} instant={instant} />
       </p>
     </div>
+  );
+}
+
+function SpeakerFrameworkTag({ investorId }: { investorId: InvestorId }) {
+  const fmwk = INVESTOR_FRAMEWORK[investorId];
+  const cls = FRAMEWORK_COLOUR[fmwk] || "text-slate-400 bg-slate-800/40 border-slate-700/40";
+  return (
+    <span
+      className={`text-[10px] px-1.5 py-0.5 rounded border font-mono ${cls}`}
+      title={`Built on ${fmwk}`}
+    >
+      {fmwk}
+    </span>
   );
 }

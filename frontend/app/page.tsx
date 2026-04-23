@@ -1,5 +1,11 @@
 import Link from "next/link";
-import { INVESTOR_ARCHETYPES, INVESTOR_NAMES, type InvestorId } from "@/lib/api";
+import {
+  FRAMEWORK_COLOUR,
+  INVESTOR_ARCHETYPES,
+  INVESTOR_FRAMEWORK,
+  INVESTOR_NAMES,
+  type InvestorId,
+} from "@/lib/api";
 
 const SHARKS: InvestorId[] = ["vera", "hiro", "mira", "derek", "priya"];
 
@@ -47,22 +53,36 @@ export default function Home() {
       <section className="mb-16">
         <h2 className="text-2xl font-semibold mb-6">Meet the sharks</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {SHARKS.map((id) => (
-            <div
-              key={id}
-              className={`border ${SHARK_COLOUR[id]} bg-slate-900/40 rounded-lg p-5 hover:bg-slate-900/70 transition`}
-            >
-              <div className="flex items-baseline justify-between mb-2">
-                <span className="text-lg font-semibold">{INVESTOR_NAMES[id]}</span>
-                <span className="text-xs text-slate-500">
-                  {INVESTOR_ARCHETYPES[id]}
-                </span>
+          {SHARKS.map((id) => {
+            const fmwk = INVESTOR_FRAMEWORK[id];
+            const fmwkCls =
+              FRAMEWORK_COLOUR[fmwk] ||
+              "text-slate-400 bg-slate-800/40 border-slate-700/40";
+            return (
+              <div
+                key={id}
+                className={`border ${SHARK_COLOUR[id]} bg-slate-900/40 rounded-lg p-5 hover:bg-slate-900/70 transition`}
+              >
+                <div className="flex items-baseline justify-between mb-1">
+                  <span className="text-lg font-semibold">{INVESTOR_NAMES[id]}</span>
+                  <span className="text-xs text-slate-500">
+                    {INVESTOR_ARCHETYPES[id]}
+                  </span>
+                </div>
+                <div className="mb-3">
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded border font-mono ${fmwkCls}`}
+                    title={`Built on ${fmwk}`}
+                  >
+                    {fmwk}
+                  </span>
+                </div>
+                <p className="text-sm text-slate-400 leading-relaxed">
+                  {SHARK_BLURB[id]}
+                </p>
               </div>
-              <p className="text-sm text-slate-400 leading-relaxed">
-                {SHARK_BLURB[id]}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

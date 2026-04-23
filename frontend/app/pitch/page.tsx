@@ -2,7 +2,19 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { GuardrailError, submitPitch, type GuardrailRejection } from "@/lib/api";
+import {
+  FRAMEWORK_COLOUR,
+  GuardrailError,
+  INVESTOR_FRAMEWORK,
+  INVESTOR_NAMES,
+  PERSONA_BORDER,
+  PERSONA_TEXT,
+  submitPitch,
+  type GuardrailRejection,
+  type InvestorId,
+} from "@/lib/api";
+
+const INVESTORS: InvestorId[] = ["vera", "hiro", "mira", "derek", "priya"];
 
 const SAMPLES: Record<string, { title: string; body: string }> = {
   toothbase: {
@@ -120,6 +132,36 @@ export default function PitchPage() {
 
   return (
     <div className="max-w-3xl mx-auto px-6 py-12">
+      <div className="mb-8 border border-slate-800/70 bg-slate-900/40 rounded-lg p-4">
+        <div className="text-[11px] text-slate-500 uppercase tracking-wide mb-3">
+          Today&apos;s panel · 3 frameworks, 1 wire protocol
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {INVESTORS.map((id) => {
+            const fmwk = INVESTOR_FRAMEWORK[id];
+            const fmwkCls =
+              FRAMEWORK_COLOUR[fmwk] ||
+              "text-slate-400 bg-slate-800/40 border-slate-700/40";
+            return (
+              <div
+                key={id}
+                className={`flex flex-col items-start gap-0.5 px-3 py-1.5 rounded border ${PERSONA_BORDER[id]} bg-slate-950/40`}
+              >
+                <span className={`text-sm font-semibold ${PERSONA_TEXT[id]}`}>
+                  {INVESTOR_NAMES[id]}
+                </span>
+                <span
+                  className={`text-[10px] px-1.5 py-0.5 rounded border font-mono ${fmwkCls}`}
+                  title={`Built on ${fmwk}`}
+                >
+                  {fmwk}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       <h1 className="text-3xl font-bold mb-2">Submit your pitch</h1>
       <p className="text-slate-400 mb-8">
         200–5,000 characters. Plain text. The sharks will read it independently,
