@@ -26,6 +26,7 @@ from typing import Any, get_args
 import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sharkhouse_core.a2a_client import InvestorCallError, call_investor_skill
 from sharkhouse_core.budgets import (
@@ -44,6 +45,7 @@ from .chair import (
     run_peer_debates,
     synthesize_verdict,
 )
+from .streaming import bus, sse_format
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +85,17 @@ class GuardrailRejection(BaseModel):
     redacted_pitch: str | None = None
     pii_findings: dict[str, int] = Field(default_factory=dict)
     moderation_categories: list[str] = Field(default_factory=list)
+
+
+class SubmitPitchAcceptedResponse(BaseModel):
+    """Returned with HTTP 202 when a debate is accepted and runs in
+    the background. The browser opens /api/debates/{id}/stream to
+    consume the live event stream."""
+
+    debate_id: str
+    status: str = "running"
+    stream_url: str
+    snapshot_url: str
 
 
 class SubmitPitchResponse(BaseModel):
@@ -211,30 +224,198 @@ async def _call_investor_assess(
         return investor_id, {"status": "withdrew", "error": f"unexpected: {exc}"}
 
 
-@app.post("/api/pitches", response_model=SubmitPitchResponse)
-async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchResponse:
-    """Run a full 4-phase debate.
+async def _emit(debate_id: str, event_type: str, **fields: Any) -> None:
+    """Push a named event onto this debate's SSE fan-out queue.
 
-    Two-phase submit flow (spec §6.3 PII handling):
-    - First call runs input guardrails. If PII is detected, returns 422
-      with the redacted version + a `needs_pii_confirmation` payload.
-      The frontend shows the redaction and asks the user to re-submit
-      with confirmed_redacted=true.
-    - Injection / size / moderation rejections return 400 with reasons.
+    Also mirrors to the debate record's ``events`` list for
+    late-subscriber replay (via GET /api/debates/{id}/stream which
+    pulls history when a new EventSource opens)."""
+    event = {
+        "event_type": event_type,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "debate_id": debate_id,
+        **fields,
+    }
+    record = _DEBATES.get(debate_id)
+    if record is not None:
+        record.setdefault("events", []).append(event)
+    await bus().publish(debate_id, event)
 
-    Phase 1: parallel opening assessments from all 5 investors.
-    Phase 2: pick most-divergent pairs, sequentially run initiate_debate
-             on each. Investors talk peer-to-peer; Chair only observes
-             via the debate_event webhook.
-    Phase 3: parallel closing statements with full transcript injected.
-    Phase 4: Chair-internal LLM synthesis -> Verdict.
-    """
+
+async def _run_debate(
+    req: SubmitPitchRequest,
+    debate_id: str,
+    record: dict[str, Any],
+) -> None:
+    """Runs the 4-phase debate in the background. Pushes SSE events at
+    every phase boundary so the frontend can render live.
+
+    All exceptions are caught and emitted as ``debate_failed`` events;
+    this runs as a detached asyncio task, so an uncaught exception
+    would vanish silently."""
     settings = get_settings()
+    env_limits = BudgetLimits.from_env()
+    chair_budget = DebateBudget(
+        debate_id=debate_id,
+        limits=BudgetLimits(
+            **{**env_limits.__dict__, "max_output_tokens_per_call": 1500},
+        ),
+    )
 
-    # ----- Input guardrails (run BEFORE allocating a debate_id) -----
-    # If the user already confirmed a redacted version we still re-run
-    # everything except the PII gate (defence-in-depth in case the
-    # confirmed text gained new PII or injection markers via edits).
+    try:
+        await _emit(
+            debate_id, "debate_started",
+            pitch_title=req.title, pitch_length=len(req.pitch),
+        )
+
+        # ----- Phase 1: opening assessments (parallel) -----
+        await _emit(debate_id, "phase_started", phase=1, phase_name="openings")
+        for inv in INVESTORS:
+            await _emit(debate_id, "investor_state", investor_id=inv, state="thinking")
+
+        async def _run_one(inv: InvestorIdName) -> tuple[InvestorIdName, dict[str, Any]]:
+            result = await _call_investor_assess(
+                inv, req.pitch, debate_id, settings.per_phase_timeout_seconds,
+            )
+            _, payload = result
+            # Emit a per-investor event as soon as this one lands.
+            if isinstance(payload, dict) and payload.get("investor_id") == inv:
+                await _emit(
+                    debate_id, "investor_opening_complete",
+                    investor_id=inv, assessment=payload,
+                )
+                await _emit(debate_id, "investor_state", investor_id=inv, state="opening_done")
+            else:
+                await _emit(
+                    debate_id, "investor_withdrew",
+                    investor_id=inv, reason=payload.get("error", "unknown"),
+                )
+                await _emit(debate_id, "investor_state", investor_id=inv, state="withdrew")
+            return result
+
+        results = await asyncio.gather(*(_run_one(inv) for inv in INVESTORS))
+        record["assessments"] = dict(results)
+
+        produced = sum(
+            1 for v in record["assessments"].values()
+            if isinstance(v, dict) and v.get("investor_id") in INVESTORS
+        )
+        if produced == 0:
+            record["status"] = "failed"
+            record["completed_at"] = datetime.now(UTC).isoformat()
+            await _emit(debate_id, "debate_failed", reason="all_investors_withdrew")
+            return
+
+        await _emit(debate_id, "phase_complete", phase=1)
+
+        # ----- Phase 2: peer debates (sequential pairs) -----
+        pairs = pick_divergent_pairs(
+            record["assessments"], max_pairs=settings.max_peer_pairs_per_debate,
+        )
+        if pairs:
+            await _emit(debate_id, "phase_started", phase=2, phase_name="peer_debate")
+            await _emit(debate_id, "peer_pairs_selected", pairs=[list(p) for p in pairs])
+
+            for initiator, target in pairs:
+                await _emit(
+                    debate_id, "peer_pair_started",
+                    initiator=initiator, target=target,
+                )
+                await _emit(debate_id, "investor_state", investor_id=initiator, state="speaking")
+                await _emit(debate_id, "investor_state", investor_id=target, state="speaking")
+
+                pair_result = await run_peer_debates(
+                    debate_id=debate_id,
+                    pitch=req.pitch,
+                    assessments=record["assessments"],
+                    pairs=[(initiator, target)],
+                    timeout=settings.per_phase_timeout_seconds * 4,
+                )
+                if pair_result and pair_result[0].get("transcript"):
+                    for turn in pair_result[0]["transcript"]:
+                        record["peer_debate_turns"].append(turn)
+                        await _emit(debate_id, "peer_turn_complete", turn=turn)
+                await _emit(
+                    debate_id, "peer_pair_complete",
+                    initiator=initiator, target=target,
+                )
+                await _emit(debate_id, "investor_state", investor_id=initiator, state="peer_done")
+                await _emit(debate_id, "investor_state", investor_id=target, state="peer_done")
+
+            await _emit(debate_id, "phase_complete", phase=2)
+
+        # ----- Phase 3: closing statements (parallel) -----
+        await _emit(debate_id, "phase_started", phase=3, phase_name="closings")
+        for inv in INVESTORS:
+            if isinstance(record["assessments"].get(inv), dict) \
+               and record["assessments"][inv].get("investor_id") == inv:
+                await _emit(debate_id, "investor_state", investor_id=inv, state="closing")
+
+        closings_map = await run_closing_statements(
+            debate_id=debate_id,
+            pitch=req.pitch,
+            assessments=record["assessments"],
+            peer_debate_turns=record["peer_debate_turns"],
+            timeout=settings.per_phase_timeout_seconds,
+        )
+        record["closings"] = closings_map
+        for inv_id, closing in closings_map.items():
+            if isinstance(closing, dict) and closing.get("investor_id") == inv_id:
+                await _emit(
+                    debate_id, "investor_closing_complete",
+                    investor_id=inv_id, closing=closing,
+                )
+                await _emit(debate_id, "investor_state", investor_id=inv_id, state="done")
+            else:
+                await _emit(debate_id, "investor_state", investor_id=inv_id, state="withdrew")
+
+        await _emit(debate_id, "phase_complete", phase=3)
+
+        # ----- Phase 4: Chair verdict synthesis -----
+        await _emit(debate_id, "phase_started", phase=4, phase_name="verdict")
+        try:
+            verdict = await synthesize_verdict(
+                debate_id=debate_id,
+                pitch=req.pitch,
+                closings=record["closings"],
+                peer_debate_turns=record["peer_debate_turns"],
+                chair_llm=_CHAIR_LLM,  # type: ignore[arg-type]
+                budget=chair_budget,
+            )
+            record["verdict"] = verdict.model_dump()
+            await _emit(debate_id, "verdict_ready", verdict=record["verdict"])
+        except (BudgetExceeded, Exception) as exc:  # noqa: BLE001
+            logger.exception("verdict synthesis failed debate=%s", debate_id)
+            record["verdict"] = {"status": "failed", "error": str(exc)}
+            await _emit(debate_id, "verdict_failed", error=str(exc))
+
+        record["status"] = "completed"
+        record["completed_at"] = datetime.now(UTC).isoformat()
+        await _emit(debate_id, "debate_complete", record=_build_response(record).model_dump())
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("background debate runner crashed debate=%s", debate_id)
+        record["status"] = "failed"
+        record["completed_at"] = datetime.now(UTC).isoformat()
+        await _emit(debate_id, "debate_failed", reason=f"unexpected: {exc}")
+    finally:
+        if _CONCURRENCY is not None:
+            _CONCURRENCY.release(debate_id)
+
+
+@app.post("/api/pitches", status_code=202, response_model=SubmitPitchAcceptedResponse)
+async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchAcceptedResponse:
+    """Submit a pitch. Returns 202 Accepted with a debate_id and stream URL.
+
+    The debate runs in a background task; the frontend opens
+    GET /api/debates/{id}/stream (SSE) to consume live events as each
+    phase completes. GET /api/debates/{id} returns the snapshot at any
+    point for late / disconnected consumers.
+
+    Guardrails still run SYNCHRONOUSLY here — a rejected pitch never
+    gets a debate_id. The background task only starts once guardrails
+    pass.
+    """
+    # ----- Input guardrails (sync, before background task) -----
     guardrail = await run_input_guardrails(req.pitch)
     if guardrail.verdict == "reject":
         raise HTTPException(
@@ -274,88 +455,64 @@ async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchResponse:
     }
     _DEBATES[debate_id] = record
 
-    # The Chair's verdict synthesis call needs a bigger per-call cap than
-    # investors do (it summarises 5 closings + peer turns). Per-debate
-    # cap and peer/turn caps stay the same.
-    env_limits = BudgetLimits.from_env()
-    chair_budget = DebateBudget(
+    # Register the stream so subscribers can connect before the first
+    # event fires.
+    await bus().start(debate_id)
+
+    # Run the debate as a detached task. We track it on the record so
+    # /api/debates/{id} can report a consistent status, but we never
+    # await it here — that's the whole point of 202.
+    task = asyncio.create_task(_run_debate(req, debate_id, record))
+    record["_task"] = task  # not serialised to the response
+
+    return SubmitPitchAcceptedResponse(
         debate_id=debate_id,
-        limits=BudgetLimits(
-            **{**env_limits.__dict__, "max_output_tokens_per_call": 1500},
-        ),
+        stream_url=f"/api/debates/{debate_id}/stream",
+        snapshot_url=f"/api/debates/{debate_id}",
     )
 
-    try:
-        # ----- Phase 1: opening assessments (parallel) -----
-        logger.info("phase1 start debate=%s", debate_id)
-        results = await asyncio.gather(
-            *(
-                _call_investor_assess(inv, req.pitch, debate_id, settings.per_phase_timeout_seconds)
-                for inv in INVESTORS
-            )
-        )
-        record["assessments"] = dict(results)
-        produced = sum(
-            1 for v in record["assessments"].values()
-            if isinstance(v, dict) and v.get("investor_id") in INVESTORS
-        )
-        if produced == 0:
-            record["status"] = "failed"
-            record["completed_at"] = datetime.now(UTC).isoformat()
-            return _build_response(record)
 
-        # ----- Phase 2: peer debates (sequential pairs) -----
-        pairs = pick_divergent_pairs(
-            record["assessments"], max_pairs=settings.max_peer_pairs_per_debate,
-        )
-        logger.info("phase2 pairs=%s", pairs)
-        if pairs:
-            pair_results = await run_peer_debates(
-                debate_id=debate_id,
-                pitch=req.pitch,
-                assessments=record["assessments"],
-                pairs=pairs,
-                timeout=settings.per_phase_timeout_seconds * 4,
-            )
-            # Flatten transcripts across pairs into a single ordered list
-            # (each turn already has its own metadata so they're self-describing).
-            for pair_result in pair_results:
-                if isinstance(pair_result, dict) and pair_result.get("transcript"):
-                    record["peer_debate_turns"].extend(pair_result["transcript"])
-            record["pair_results"] = pair_results
+@app.get("/api/debates/{debate_id}/stream")
+async def stream_debate(debate_id: str) -> StreamingResponse:
+    """SSE stream of live debate events. Opens with the full history
+    of events already emitted (so late subscribers catch up), then
+    streams future events until the debate completes or fails."""
 
-        # ----- Phase 3: closing statements (parallel) -----
-        logger.info("phase3 start debate=%s", debate_id)
-        record["closings"] = await run_closing_statements(
-            debate_id=debate_id,
-            pitch=req.pitch,
-            assessments=record["assessments"],
-            peer_debate_turns=record["peer_debate_turns"],
-            timeout=settings.per_phase_timeout_seconds,
-        )
-
-        # ----- Phase 4: Chair verdict synthesis -----
-        logger.info("phase4 start debate=%s", debate_id)
+    async def gen() -> Any:
+        stream, q = await bus().subscribe(debate_id)
         try:
-            verdict = await synthesize_verdict(
-                debate_id=debate_id,
-                pitch=req.pitch,
-                closings=record["closings"],
-                peer_debate_turns=record["peer_debate_turns"],
-                chair_llm=_CHAIR_LLM,  # type: ignore[arg-type]
-                budget=chair_budget,
-            )
-            record["verdict"] = verdict.model_dump()
-        except (BudgetExceeded, Exception) as exc:  # noqa: BLE001
-            logger.exception("verdict synthesis failed debate=%s", debate_id)
-            record["verdict"] = {"status": "failed", "error": str(exc)}
+            # Replay history to this subscriber first.
+            for event in stream.history:
+                yield sse_format(event)
 
-        record["status"] = "completed"
-        record["completed_at"] = datetime.now(UTC).isoformat()
-        return _build_response(record)
-    finally:
-        if _CONCURRENCY is not None:
-            _CONCURRENCY.release(debate_id)
+            # If the debate already ended before this subscriber arrived,
+            # close immediately — the history covers everything.
+            if stream.closed:
+                yield sse_format({"event_type": "_stream_closed"})
+                return
+
+            # Stream future events until a terminal event fires.
+            while True:
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=60.0)
+                except TimeoutError:
+                    # Keep-alive ping so proxies / browsers don't drop.
+                    yield ": keepalive\n\n"
+                    continue
+                if event.get("event_type") == "_stream_closed":
+                    return
+                yield sse_format(event)
+        finally:
+            await bus().unsubscribe(debate_id, q)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/debates/{debate_id}", response_model=DebateSnapshot)

@@ -115,11 +115,18 @@ export class GuardrailError extends Error {
 
 // ---------- API ----------
 
+export interface SubmitPitchAccepted {
+  debate_id: string;
+  status: "running";
+  stream_url: string;
+  snapshot_url: string;
+}
+
 export async function submitPitch(input: {
   pitch: string;
   title?: string;
   confirmed_redacted?: boolean;
-}): Promise<DebateResponse> {
+}): Promise<SubmitPitchAccepted> {
   const r = await fetch(`${ORCHESTRATOR_URL}/api/pitches`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -141,6 +148,7 @@ export async function submitPitch(input: {
     const text = await r.text();
     throw new Error(`HTTP ${r.status}: ${text || r.statusText}`);
   }
+  // Accepted (202) — returns { debate_id, status, stream_url, snapshot_url }
   return r.json();
 }
 

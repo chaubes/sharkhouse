@@ -77,13 +77,16 @@ export default function PitchPage() {
     setError(null);
     setGuardrail(null);
     try {
-      const result = await submitPitch({
+      // Guardrails run synchronously; the debate itself is spawned as
+      // a background task on the orchestrator. We get a 202 back with a
+      // debate_id and navigate immediately — the debate page opens the
+      // SSE stream and renders live.
+      const accepted = await submitPitch({
         pitch: text,
         title: title || undefined,
         confirmed_redacted: opts.confirmed,
       });
-      sessionStorage.setItem(`debate:${result.debate_id}`, JSON.stringify(result));
-      router.push(`/debate/${result.debate_id}?prefetch=1`);
+      router.push(`/debate/${accepted.debate_id}`);
     } catch (err) {
       if (err instanceof GuardrailError) {
         setGuardrail(err.detail);
