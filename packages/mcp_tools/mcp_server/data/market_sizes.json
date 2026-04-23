@@ -1,0 +1,20 @@
+{
+  "version": "2026-01",
+  "_notes": "Curated reference set for tam_sanity_check. Numbers are USD, sourced from public reports / consultancy estimates and rounded for sanity-check purposes only — NOT investment-grade data. Categories use loose keyword matching.",
+  "categories": [
+    { "id": "saas-vertical-crm", "keywords": ["crm", "vertical saas", "industry crm"], "tam_usd": 50000000000, "growth_pct_yoy": 12, "notes": "Vertical CRM total spend across industries; individual sub-verticals (e.g. dental) are 0.5-2% of this." },
+    { "id": "dental-software", "keywords": ["dental", "dentist", "dental crm"], "tam_usd": 1500000000, "growth_pct_yoy": 8, "notes": "US dental practice software; ~70k solo/2-doctor practices spending $300-1500/yr." },
+    { "id": "developer-tools", "keywords": ["devtools", "developer tools", "ide", "ci/cd"], "tam_usd": 30000000000, "growth_pct_yoy": 18, "notes": "Global developer tools spend incl. CI/CD, observability, IDEs." },
+    { "id": "observability", "keywords": ["observability", "monitoring", "apm", "tracing"], "tam_usd": 14000000000, "growth_pct_yoy": 22, "notes": "Datadog/NewRelic/Splunk-shaped category." },
+    { "id": "rollback-decisioning", "keywords": ["rollback", "deploy automation", "release safety"], "tam_usd": 1200000000, "growth_pct_yoy": 30, "notes": "Sub-slice of observability; emerging." },
+    { "id": "consumer-pet", "keywords": ["pet", "pets", "dog", "cat"], "tam_usd": 200000000000, "growth_pct_yoy": 8, "notes": "Global pet products/services. Software-only is far smaller (~$2B)." },
+    { "id": "consumer-health", "keywords": ["health", "wellness", "fitness app"], "tam_usd": 80000000000, "growth_pct_yoy": 14, "notes": "Consumer digital health apps + adjacent." },
+    { "id": "ai-coding-assistant", "keywords": ["ai coding", "code assistant", "copilot"], "tam_usd": 8000000000, "growth_pct_yoy": 60, "notes": "Emerging; current 2026 estimate. High growth, high churn." },
+    { "id": "fintech-payments", "keywords": ["payments", "fintech payments"], "tam_usd": 150000000000, "growth_pct_yoy": 10, "notes": "Global digital payments processing revenue." },
+    { "id": "legal-tech", "keywords": ["legal", "law firm", "contract"], "tam_usd": 25000000000, "growth_pct_yoy": 9, "notes": "Legal tech globally; contract management ~30%." },
+    { "id": "hr-tech", "keywords": ["hr tech", "hris", "ats", "recruiting"], "tam_usd": 35000000000, "growth_pct_yoy": 11, "notes": "Global HR tech category." },
+    { "id": "edtech", "keywords": ["edtech", "education", "tutoring"], "tam_usd": 100000000000, "growth_pct_yoy": 7, "notes": "Global edtech; large but heterogeneous." },
+    { "id": "logistics-saas", "keywords": ["logistics", "shipping", "freight"], "tam_usd": 20000000000, "growth_pct_yoy": 10, "notes": "Logistics SaaS only — not the underlying transport market." },
+    { "id": "vertical-ai-agent", "keywords": ["vertical ai", "ai agent", "agentic"], "tam_usd": 12000000000, "growth_pct_yoy": 80, "notes": "Industry-specific AI agent products. Highly speculative TAM." }
+  ]
+}

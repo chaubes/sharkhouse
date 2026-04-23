@@ -29,6 +29,7 @@ from a2a.server.events import EventQueue
 from a2a.server.tasks import TaskUpdater
 from sharkhouse_core.budgets import BudgetExceeded, BudgetLimits, DebateBudget
 from sharkhouse_core.llm import StructuredLLM, StructuredOutputError
+from sharkhouse_core.mcp_client import MCPToolset
 from sharkhouse_core.models import (
     ClosingStatement,
     InvestorAssessment,
@@ -101,15 +102,14 @@ class InvestorExecutor(AgentExecutor):
 
         prompt = self.persona.assess_pitch_prompt(envelope["pitch"])
         budget = self._budget_for(envelope)
+        debate_id = str(envelope.get("debate_id") or context_id_fallback(envelope))
 
         try:
-            artifact_obj = await self._llm.complete(
-                messages=[
-                    {"role": "system", "content": self.persona.system_prompt},
-                    {"role": "user", "content": prompt},
-                ],
-                schema=InvestorAssessment,
+            artifact_obj = await self._run_assess_pitch(
+                system_prompt=self.persona.system_prompt,
+                user_prompt=prompt,
                 budget=budget,
+                debate_id=debate_id,
             )
         except BudgetExceeded as exc:
             logger.warning("budget exceeded investor=%s kind=%s", self.persona.investor_id, exc.kind)
@@ -134,6 +134,103 @@ class InvestorExecutor(AgentExecutor):
         return None
 
     # ----- helpers -----
+
+    async def _run_assess_pitch(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        budget: DebateBudget,
+        debate_id: str,
+    ) -> InvestorAssessment:
+        """Run an assess_pitch call. Uses tool-calling if the MCP server is
+        configured; falls back to plain structured output otherwise.
+
+        debate_id and investor_id are auto-injected into every tool call so
+        the LLM never has to know them — keeps the prompt lean.
+        """
+        settings = get_settings()
+        mcp_url = f"{settings.mcp_url.rstrip('/')}/mcp"
+        investor_id = self.persona.investor_id
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        try:
+            async with MCPToolset(mcp_url) as toolset:
+                tool_defs = toolset.openai_tool_definitions()
+                if not tool_defs:
+                    return await self._llm.complete(
+                        messages=messages,
+                        schema=InvestorAssessment,
+                        budget=budget,
+                    )
+
+                # Nudge the model to actually USE tools rather than treat
+                # them as decorative. gpt-4o-mini is conservative with tool
+                # selection by default; without this nudge it tends to
+                # produce the JSON directly.
+                tool_names = [t["function"]["name"] for t in tool_defs]
+                messages = [
+                    *messages,
+                    {
+                        "role": "system",
+                        "content": (
+                            "PROTOCOL: You have access to these tools: "
+                            + ", ".join(tool_names)
+                            + ". Before producing your final JSON, decide "
+                            "whether any tool would meaningfully strengthen "
+                            "your assessment (verifying TAM claims, sniff-"
+                            "testing unit economics, surfacing relevant "
+                            "comparables, or looking up founder background). "
+                            "If yes, call the tool(s) now. If no, proceed "
+                            "directly to JSON. Quote any tool result you "
+                            "rely on in your `reasoning` field rather than "
+                            "paraphrasing it. Do not pass debate_id or "
+                            "investor_id in tool arguments — the system "
+                            "injects them."
+                        ),
+                    },
+                ]
+
+                async def tool_executor(name: str, args: dict[str, Any]) -> dict[str, Any]:
+                    # Auto-inject identity. The model is told (in the system
+                    # prompt) NOT to provide these; if it does anyway, we
+                    # overwrite — server enforces auth via the values we send.
+                    args = {**args, "debate_id": debate_id, "investor_id": investor_id}
+                    try:
+                        budget.check_and_consume_tool_call(investor_id)
+                    except BudgetExceeded as exc:
+                        return {
+                            "error": "debate_budget_exceeded",
+                            "kind": exc.kind,
+                            "summary": (
+                                "Per-debate tool-call cap reached. Do not "
+                                "request further tool calls."
+                            ),
+                        }
+                    return await toolset.call_tool(name, args)
+
+                return await self._llm.complete_with_tools(
+                    messages=messages,
+                    schema=InvestorAssessment,
+                    budget=budget,
+                    tools=tool_defs,
+                    tool_executor=tool_executor,
+                )
+        except Exception as exc:
+            # Any MCP transport failure -> graceful fallback. We keep the
+            # debate going with a tool-less assessment rather than crashing.
+            logger.warning(
+                "mcp toolset unavailable investor=%s err=%s; falling back to no-tools",
+                investor_id, exc,
+            )
+            return await self._llm.complete(
+                messages=messages,
+                schema=InvestorAssessment,
+                budget=budget,
+            )
 
     def _parse_envelope(self, context: RequestContext) -> dict[str, Any]:
         if context.message is None:

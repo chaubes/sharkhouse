@@ -1,0 +1,29 @@
+{
+  "version": "2026-01",
+  "_notes": "Static, curated comparables snapshot for comparables_lookup. Public-knowledge data only. NOT live Crunchbase data; tradeoff documented per spec §5.1. Sectors use loose keyword matching.",
+  "companies": [
+    { "name": "Datadog", "sector": "observability", "stage": "public", "founded": 2010, "outcome": "IPO 2019", "valuation_peak_usd": 50000000000, "key_lesson": "Survived in a crowded category by owning APM + logs + infra in one product." },
+    { "name": "New Relic", "sector": "observability", "stage": "public", "founded": 2008, "outcome": "Taken private 2023", "valuation_peak_usd": 5000000000, "key_lesson": "First mover, lost to Datadog on product breadth." },
+    { "name": "Honeycomb", "sector": "observability", "stage": "private", "founded": 2016, "outcome": "active", "valuation_peak_usd": 200000000, "key_lesson": "Differentiated on high-cardinality observability, niche but loyal." },
+    { "name": "LaunchDarkly", "sector": "developer-tools", "stage": "private-late", "founded": 2014, "outcome": "active", "valuation_peak_usd": 3000000000, "key_lesson": "Owned feature flags as a category from inception." },
+    { "name": "Vercel", "sector": "developer-tools", "stage": "private-late", "founded": 2015, "outcome": "active", "valuation_peak_usd": 3250000000, "key_lesson": "Bundled hosting + framework + DX into one stack." },
+    { "name": "PagerDuty", "sector": "observability", "stage": "public", "founded": 2009, "outcome": "IPO 2019", "valuation_peak_usd": 5000000000, "key_lesson": "Owned on-call as a workflow before tools tried to subsume it." },
+    { "name": "Dentrix", "sector": "dental-software", "stage": "subsidiary", "founded": 1985, "outcome": "Acquired by Henry Schein", "valuation_peak_usd": null, "key_lesson": "Entrenched incumbent with high switching costs in dental practice management." },
+    { "name": "Open Dental", "sector": "dental-software", "stage": "private-bootstrapped", "founded": 2003, "outcome": "active", "valuation_peak_usd": null, "key_lesson": "Open-source + bootstrapped; survives on price advantage." },
+    { "name": "Weave", "sector": "dental-software", "stage": "public", "founded": 2008, "outcome": "IPO 2021", "valuation_peak_usd": 1900000000, "key_lesson": "Bundled phone + messaging + payments on top of dental EHR." },
+    { "name": "Hims & Hers", "sector": "consumer-health", "stage": "public", "founded": 2017, "outcome": "IPO 2021", "valuation_peak_usd": 4500000000, "key_lesson": "DTC health works when the product owns the patient acquisition + fulfilment chain." },
+    { "name": "Calm", "sector": "consumer-health", "stage": "private-late", "founded": 2012, "outcome": "active", "valuation_peak_usd": 2000000000, "key_lesson": "Subscription content category with content treadmill costs." },
+    { "name": "Chewy", "sector": "consumer-pet", "stage": "public", "founded": 2011, "outcome": "IPO 2019", "valuation_peak_usd": 24000000000, "key_lesson": "DTC pet retail wins via logistics + recurring orders, not software." },
+    { "name": "Cursor", "sector": "ai-coding-assistant", "stage": "private-late", "founded": 2022, "outcome": "active", "valuation_peak_usd": 9000000000, "key_lesson": "Won on UX over a model someone else trained — but exposed to model churn." },
+    { "name": "GitHub Copilot", "sector": "ai-coding-assistant", "stage": "subsidiary", "founded": 2021, "outcome": "Microsoft product", "valuation_peak_usd": null, "key_lesson": "Distribution moat via existing developer relationship." },
+    { "name": "Stripe", "sector": "fintech-payments", "stage": "private-late", "founded": 2010, "outcome": "active", "valuation_peak_usd": 95000000000, "key_lesson": "API-first developer tooling created its own category." },
+    { "name": "Plaid", "sector": "fintech-payments", "stage": "private-late", "founded": 2013, "outcome": "active", "valuation_peak_usd": 13400000000, "key_lesson": "Bank-data infrastructure became required dependency for fintech apps." },
+    { "name": "Harvey", "sector": "legal-tech", "stage": "private-late", "founded": 2022, "outcome": "active", "valuation_peak_usd": 5000000000, "key_lesson": "Vertical AI agent for law firms; depends on enterprise procurement cycles." },
+    { "name": "Ironclad", "sector": "legal-tech", "stage": "private-late", "founded": 2014, "outcome": "active", "valuation_peak_usd": 3200000000, "key_lesson": "Contract lifecycle management — adoption gated on legal-team buy-in." },
+    { "name": "Gusto", "sector": "hr-tech", "stage": "private-late", "founded": 2011, "outcome": "active", "valuation_peak_usd": 9500000000, "key_lesson": "Payroll + benefits for SMB; long path to penetrate enterprise." },
+    { "name": "Rippling", "sector": "hr-tech", "stage": "private-late", "founded": 2016, "outcome": "active", "valuation_peak_usd": 16800000000, "key_lesson": "Bundled HR + IT + finance into single platform; aggressive land-and-expand." },
+    { "name": "Duolingo", "sector": "edtech", "stage": "public", "founded": 2011, "outcome": "IPO 2021", "valuation_peak_usd": 14000000000, "key_lesson": "Consumer edtech worked via gamification + free tier + freemium conversion." },
+    { "name": "Coursera", "sector": "edtech", "stage": "public", "founded": 2012, "outcome": "IPO 2021", "valuation_peak_usd": 5900000000, "key_lesson": "Marketplace edtech — dependent on creator and university partnerships." },
+    { "name": "Flexport", "sector": "logistics-saas", "stage": "private-late", "founded": 2013, "outcome": "active, downsized 2023", "valuation_peak_usd": 8000000000, "key_lesson": "Software + freight forwarding hybrid — exposed to freight-cycle risk." }
+  ]
+}

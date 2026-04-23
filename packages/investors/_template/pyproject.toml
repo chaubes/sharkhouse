@@ -12,6 +12,8 @@ dependencies = [
     "openai>=1.50",
     "langchain-openai>=0.2",
     "langgraph>=0.2",
+    "mcp>=1.27,<2.0",
+    "langchain-mcp-adapters>=0.2",
 ]
 
 [build-system]

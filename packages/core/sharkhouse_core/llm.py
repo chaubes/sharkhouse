@@ -8,12 +8,18 @@ so that:
 3. The output is parsed into a Pydantic model with bounded retries — never
    returned as raw text.
 4. Optional LangSmith tracing is plumbed through automatically when enabled.
+
+For tool-using investors, ``complete_with_tools()`` adds an OpenAI function-
+calling loop that executes MCP tools between turns and then demands the
+structured final output.
 """
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import TypeVar
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
 
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
@@ -160,6 +166,120 @@ class StructuredLLM:
                     ) from None
 
         raise StructuredOutputError(self._model, schema.__name__, last_error)
+
+    async def complete_with_tools(
+        self,
+        *,
+        messages: list[ChatCompletionMessageParam],
+        schema: type[T],
+        budget: DebateBudget,
+        tools: list[dict[str, Any]],
+        tool_executor: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+        max_tool_rounds: int = 2,
+        max_tokens: int | None = None,
+    ) -> T:
+        """Run a tool-calling loop, then force a structured final answer.
+
+        Each iteration:
+        1. Call the model with ``tools=...`` and ``tool_choice="auto"``.
+        2. If the model emits tool_calls, execute them via ``tool_executor``,
+           append the results to the conversation, and loop.
+        3. Otherwise, treat the response as the final answer attempt.
+
+        After ``max_tool_rounds`` rounds the loop terminates and we run a
+        regular ``complete()`` to enforce the structured-output schema.
+        Token budget is checked on every round.
+        """
+        cap = max_tokens or self._settings.max_output_tokens_per_call
+        conversation: list[ChatCompletionMessageParam] = list(messages)
+
+        for round_idx in range(max_tool_rounds):
+            budget.check_and_consume_output_tokens(cap)
+            try:
+                response = await self._client.chat.completions.create(
+                    model=self._model,
+                    messages=conversation,
+                    temperature=self._temperature,
+                    max_tokens=cap,
+                    tools=tools,
+                    tool_choice="auto",
+                )
+            except Exception as exc:
+                logger.exception(
+                    "openai tool-calling round failed round=%d", round_idx
+                )
+                raise StructuredOutputError(
+                    self._model, schema.__name__, f"api_error_round_{round_idx}: {exc}"
+                ) from exc
+
+            choice = response.choices[0]
+            tool_calls = choice.message.tool_calls or []
+            if not tool_calls:
+                # Model didn't ask for tools — break and run the structured
+                # finisher so we definitely get valid JSON.
+                break
+
+            # Append the assistant turn (with its tool_calls) to history.
+            conversation.append(
+                {
+                    "role": "assistant",
+                    "content": choice.message.content,
+                    "tool_calls": [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.function.name,
+                                "arguments": tc.function.arguments,
+                            },
+                        }
+                        for tc in tool_calls
+                    ],
+                }
+            )
+
+            for tc in tool_calls:
+                try:
+                    args = json.loads(tc.function.arguments or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                logger.info(
+                    "tool call investor-side tool=%s args=%s",
+                    tc.function.name,
+                    {k: v for k, v in args.items() if k not in ("debate_id", "investor_id")},
+                )
+                try:
+                    result = await tool_executor(tc.function.name, args)
+                except Exception as exc:
+                    logger.exception("tool_executor crashed name=%s", tc.function.name)
+                    result = {"error": "executor_crash", "summary": str(exc)}
+                conversation.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": json.dumps(result),
+                    }
+                )
+
+        # Final pass: append a "now produce the JSON" instruction and run
+        # the standard schema-enforcing completion. This is what guarantees
+        # we end up with a valid Pydantic object even after tool use.
+        conversation.append(
+            {
+                "role": "user",
+                "content": (
+                    "Now produce your final assessment as the JSON object "
+                    "matching the schema previously specified. No prose, "
+                    "no markdown fences."
+                ),
+            }
+        )
+        return await self.complete(
+            messages=conversation,
+            schema=schema,
+            budget=budget,
+            max_tokens=cap,
+        )
 
 
 __all__ = ["StructuredLLM", "StructuredOutputError"]
