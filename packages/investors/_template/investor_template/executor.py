@@ -1,20 +1,22 @@
 """Generic A2A AgentExecutor for an investor persona.
 
-Wire model:
-- A client sends a Message whose text part is a JSON envelope:
-    {"skill": "assess_pitch", "pitch": "...", "debate_id": "..."}
-- The executor parses the envelope, dispatches to the named skill, calls
-  the persona's prompt builder, runs the LLM with structured output, and
-  publishes the resulting artifact (also JSON-encoded text) on the event
-  queue.
-- Unknown / unimplemented skills produce a TASK_STATE_FAILED with a clear
-  reason — never a Python exception bubbling out of execute().
+Five skills are dispatched here. The first four are the public agent-card
+skills; ``initiate_debate`` is the Chair-driven Phase 2 entrypoint that
+each investor uses to drive a peer pair when chosen as initiator.
 
-This file contains NO persona-specific logic. Persona = data, injected.
+Wire model:
+- A client (Chair or peer) sends a Message whose text part is a JSON
+  envelope containing ``skill`` plus the skill-specific fields.
+- The executor parses, dispatches, calls the persona's prompt builder,
+  invokes the LLM (with MCP tools if reachable), publishes the artifact.
+- For ``initiate_debate``, the executor itself drives the back-and-forth
+  with the target peer; each turn is a real A2A task with its own taskId,
+  and a debate_event is POSTed back to the Chair after every turn.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -28,6 +30,7 @@ from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 from a2a.server.tasks import TaskUpdater
 from sharkhouse_core.budgets import BudgetExceeded, BudgetLimits, DebateBudget
+from sharkhouse_core.events import post_debate_event
 from sharkhouse_core.llm import StructuredLLM, StructuredOutputError
 from sharkhouse_core.mcp_client import MCPToolset
 from sharkhouse_core.models import (
@@ -36,8 +39,14 @@ from sharkhouse_core.models import (
     InvestorChallenge,
     InvestorResponse,
 )
-from sharkhouse_core.settings import get_settings
+from sharkhouse_core.settings import InvestorIdName, get_settings
 
+from .peer import call_peer_skill
+from .peer_prompts import (
+    challenge_user_prompt,
+    closing_statement_user_prompt,
+    respond_user_prompt,
+)
 from .persona import Persona
 
 logger = logging.getLogger(__name__)
@@ -46,8 +55,9 @@ SKILL_ASSESS = "assess_pitch"
 SKILL_CHALLENGE = "challenge"
 SKILL_RESPOND = "respond"
 SKILL_CLOSING = "closing_statement"
+SKILL_INITIATE = "initiate_debate"
 
-_SCHEMA_BY_SKILL = {
+_SCHEMA_BY_SKILL: dict[str, type] = {
     SKILL_ASSESS: InvestorAssessment,
     SKILL_CHALLENGE: InvestorChallenge,
     SKILL_RESPOND: InvestorResponse,
@@ -63,10 +73,7 @@ class InvestorExecutor(AgentExecutor):
         self._llm = llm or StructuredLLM.for_investor()
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
-        # Per the A2A SDK contract, the framework requires a Task event to be
-        # enqueued before any TaskStatusUpdateEvent. If the request hasn't
-        # already attached a Task, build one from the user message and enqueue
-        # it first.
+        # Per the A2A SDK contract, Task event before any TaskStatusUpdateEvent.
         if context.current_task is None and context.message is not None:
             task = new_task_from_user_message(context.message)
             await event_queue.enqueue_event(task)
@@ -87,73 +94,271 @@ class InvestorExecutor(AgentExecutor):
             return
 
         skill = envelope.get("skill")
-        if skill not in _SCHEMA_BY_SKILL:
-            await updater.failed(message=f"unknown skill: {skill!r}")
-            return
-
-        # In Phase 1 we only run assess_pitch. Other skills return a
-        # placeholder so the API surface is real but the persona loop is
-        # bounded until Phase 4 implements them properly.
-        if skill != SKILL_ASSESS:
-            await updater.failed(
-                message=f"skill {skill!r} not implemented in this build"
-            )
-            return
-
-        prompt = self.persona.assess_pitch_prompt(envelope["pitch"])
-        budget = self._budget_for(envelope)
-        debate_id = str(envelope.get("debate_id") or context_id_fallback(envelope))
+        debate_id = str(envelope.get("debate_id") or _context_id_fallback(envelope))
+        budget = self._budget_for(debate_id)
 
         try:
-            artifact_obj = await self._run_assess_pitch(
-                system_prompt=self.persona.system_prompt,
-                user_prompt=prompt,
-                budget=budget,
-                debate_id=debate_id,
-            )
+            if skill == SKILL_ASSESS:
+                artifact = await self._handle_assess(envelope, budget, debate_id)
+            elif skill == SKILL_CHALLENGE:
+                artifact = await self._handle_challenge(envelope, budget, debate_id)
+            elif skill == SKILL_RESPOND:
+                artifact = await self._handle_respond(envelope, budget, debate_id)
+            elif skill == SKILL_CLOSING:
+                artifact = await self._handle_closing(envelope, budget, debate_id)
+            elif skill == SKILL_INITIATE:
+                artifact = await self._handle_initiate(envelope, budget, debate_id)
+            else:
+                await updater.failed(message=f"unknown skill: {skill!r}")
+                return
         except BudgetExceeded as exc:
             logger.warning("budget exceeded investor=%s kind=%s", self.persona.investor_id, exc.kind)
             await updater.failed(message=f"budget_exceeded:{exc.kind}")
             return
         except StructuredOutputError as exc:
-            logger.exception("structured output failed investor=%s", self.persona.investor_id)
+            logger.exception("structured output failed investor=%s skill=%s", self.persona.investor_id, skill)
             await updater.failed(message=f"structured_output_failed: {exc}")
             return
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("executor crashed investor=%s skill=%s", self.persona.investor_id, skill)
+            await updater.failed(message=f"unexpected: {exc}")
+            return
 
-        artifact = new_text_artifact(
-            name=f"{self.persona.investor_id}.{skill}",
-            text=artifact_obj.model_dump_json(),
-            description=f"{self.persona.display_name} — {skill} result",
-        )
-        await updater.add_artifact(artifact.parts, name=artifact.name)
-        await updater.complete()
+        await self._publish_artifact(updater, skill, artifact)
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
-        # Stateless executor — nothing to roll back. Framework handles task
-        # state transition.
         return None
 
-    # ----- helpers -----
+    # ----- skill handlers -----
 
-    async def _run_assess_pitch(
+    async def _handle_assess(
         self,
-        *,
-        system_prompt: str,
-        user_prompt: str,
+        envelope: dict[str, Any],
         budget: DebateBudget,
         debate_id: str,
-    ) -> InvestorAssessment:
-        """Run an assess_pitch call. Uses tool-calling if the MCP server is
-        configured; falls back to plain structured output otherwise.
+    ) -> dict[str, Any]:
+        if "pitch" not in envelope:
+            raise ValueError("assess_pitch envelope missing 'pitch'")
+        prompt = self.persona.assess_pitch_prompt(envelope["pitch"])
+        result = await self._run_llm_with_tools(
+            user_prompt=prompt,
+            schema=InvestorAssessment,
+            budget=budget,
+            debate_id=debate_id,
+        )
+        return result.model_dump()
 
-        debate_id and investor_id are auto-injected into every tool call so
-        the LLM never has to know them — keeps the prompt lean.
+    async def _handle_challenge(
+        self,
+        envelope: dict[str, Any],
+        budget: DebateBudget,
+        debate_id: str,
+    ) -> dict[str, Any]:
+        opp_id = envelope.get("opponent_id")
+        opp_assessment = envelope.get("opponent_assessment")
+        pitch = envelope.get("pitch", "")
+        if not opp_id or not isinstance(opp_assessment, dict):
+            raise ValueError("challenge envelope needs opponent_id + opponent_assessment")
+        prompt = challenge_user_prompt(
+            investor_id=self.persona.investor_id,
+            pitch=pitch,
+            opponent_id=opp_id,
+            opponent_assessment=opp_assessment,
+        )
+        result = await self._run_llm_with_tools(
+            user_prompt=prompt,
+            schema=InvestorChallenge,
+            budget=budget,
+            debate_id=debate_id,
+        )
+        return result.model_dump()
+
+    async def _handle_respond(
+        self,
+        envelope: dict[str, Any],
+        budget: DebateBudget,
+        debate_id: str,
+    ) -> dict[str, Any]:
+        incoming_turn = envelope.get("incoming_turn")
+        transcript = envelope.get("transcript_so_far") or []
+        turn_number = int(envelope.get("turn_number", 1))
+        pitch = envelope.get("pitch", "")
+        if not isinstance(incoming_turn, dict):
+            raise ValueError("respond envelope needs incoming_turn dict")
+        prompt = respond_user_prompt(
+            investor_id=self.persona.investor_id,
+            responder_id=self.persona.investor_id,
+            pitch=pitch,
+            incoming_turn=incoming_turn,
+            transcript_so_far=transcript,
+            turn_number=turn_number,
+        )
+        result = await self._run_llm_with_tools(
+            user_prompt=prompt,
+            schema=InvestorResponse,
+            budget=budget,
+            debate_id=debate_id,
+        )
+        return result.model_dump()
+
+    async def _handle_closing(
+        self,
+        envelope: dict[str, Any],
+        budget: DebateBudget,
+        debate_id: str,
+    ) -> dict[str, Any]:
+        opening = envelope.get("opening_assessment")
+        peer_turns = envelope.get("peer_debate_turns") or []
+        pitch = envelope.get("pitch", "")
+        if not isinstance(opening, dict):
+            raise ValueError("closing_statement envelope needs opening_assessment")
+        prompt = closing_statement_user_prompt(
+            investor_id=self.persona.investor_id,
+            pitch=pitch,
+            opening_assessment=opening,
+            peer_debate_turns=peer_turns,
+        )
+        result = await self._run_llm_with_tools(
+            user_prompt=prompt,
+            schema=ClosingStatement,
+            budget=budget,
+            debate_id=debate_id,
+        )
+        return result.model_dump()
+
+    async def _handle_initiate(
+        self,
+        envelope: dict[str, Any],
+        budget: DebateBudget,
+        debate_id: str,
+    ) -> dict[str, Any]:
+        """Drive a peer-debate pair. Initiator-driven: this investor makes
+        every outbound A2A call; the target only responds. Each turn is a
+        real A2A task; each turn fires a debate_event back to the Chair.
+        Hard turn cap enforced inside the loop body, not just at entry.
         """
+        target_id = envelope.get("target_id")
+        max_turns = int(envelope.get("max_turns", 4))
+        opp_assessment = envelope.get("opponent_assessment")
+        my_assessment = envelope.get("own_assessment")
+        pitch = envelope.get("pitch", "")
+        if not target_id or not isinstance(opp_assessment, dict):
+            raise ValueError("initiate_debate envelope needs target_id + opponent_assessment")
+
+        my_id: InvestorIdName = self.persona.investor_id
+        peer_id: InvestorIdName = target_id  # type: ignore[assignment]
+
+        transcript: list[dict[str, Any]] = []
+        turn_number = 0
+
+        # Turn 1: my opening challenge to target
+        turn_number += 1
+        budget.check_and_consume_peer_turn(my_id, peer_id)
+        challenge_prompt = challenge_user_prompt(
+            investor_id=my_id,
+            pitch=pitch,
+            opponent_id=peer_id,
+            opponent_assessment=opp_assessment,
+        )
+        my_challenge = await self._run_llm_with_tools(
+            user_prompt=challenge_prompt,
+            schema=InvestorChallenge,
+            budget=budget,
+            debate_id=debate_id,
+        )
+        my_challenge_dict = my_challenge.model_dump()
+        transcript.append(my_challenge_dict)
+        await self._emit_event(
+            debate_id, sequence=turn_number, phase="peer_debate",
+            event_type="task_completed", speaker_id=my_id,
+            target_id=peer_id, turn_number=turn_number, artifact=my_challenge_dict,
+        )
+
+        # Turns 2..max: alternate target.respond / my self-response
+        last_outgoing = my_challenge_dict
+        for next_turn in range(2, max_turns + 1):
+            if next_turn > max_turns:
+                break
+            budget.check_and_consume_peer_turn(my_id, peer_id)
+
+            if next_turn % 2 == 0:
+                # Even turn: target responds to my prior turn
+                peer_envelope = {
+                    "pitch": pitch,
+                    "incoming_turn": last_outgoing,
+                    "transcript_so_far": transcript[:-1],
+                    "turn_number": next_turn,
+                }
+                peer_result = await call_peer_skill(
+                    other_id=peer_id,
+                    skill=SKILL_RESPOND,
+                    payload=peer_envelope,
+                    debate_id=debate_id,
+                )
+                if "error" in peer_result:
+                    logger.warning("peer turn aborted at turn=%d err=%s", next_turn, peer_result.get("summary"))
+                    await self._emit_event(
+                        debate_id, sequence=next_turn, phase="peer_debate",
+                        event_type="task_failed", speaker_id=peer_id,
+                        target_id=my_id, turn_number=next_turn, artifact=peer_result,
+                    )
+                    break
+                transcript.append(peer_result)
+                await self._emit_event(
+                    debate_id, sequence=next_turn, phase="peer_debate",
+                    event_type="task_completed", speaker_id=peer_id,
+                    target_id=my_id, turn_number=next_turn, artifact=peer_result,
+                )
+                last_outgoing = peer_result
+            else:
+                # Odd turn (3rd or higher): I respond to peer's prior response
+                respond_prompt = respond_user_prompt(
+                    investor_id=my_id,
+                    responder_id=my_id,
+                    pitch=pitch,
+                    incoming_turn=last_outgoing,
+                    transcript_so_far=transcript[:-1],
+                    turn_number=next_turn,
+                )
+                my_resp = await self._run_llm_with_tools(
+                    user_prompt=respond_prompt,
+                    schema=InvestorResponse,
+                    budget=budget,
+                    debate_id=debate_id,
+                )
+                my_resp_dict = my_resp.model_dump()
+                transcript.append(my_resp_dict)
+                await self._emit_event(
+                    debate_id, sequence=next_turn, phase="peer_debate",
+                    event_type="task_completed", speaker_id=my_id,
+                    target_id=peer_id, turn_number=next_turn, artifact=my_resp_dict,
+                )
+                last_outgoing = my_resp_dict
+
+        return {
+            "pair": [my_id, peer_id],
+            "initiator": my_id,
+            "turns_completed": len(transcript),
+            "transcript": transcript,
+            "own_assessment": my_assessment,
+            "opponent_assessment": opp_assessment,
+        }
+
+    # ----- LLM call (tool-aware) -----
+
+    async def _run_llm_with_tools(
+        self,
+        *,
+        user_prompt: str,
+        schema: type,
+        budget: DebateBudget,
+        debate_id: str,
+    ) -> Any:
         settings = get_settings()
         mcp_url = f"{settings.mcp_url.rstrip('/')}/mcp"
         investor_id = self.persona.investor_id
-        messages = [
-            {"role": "system", "content": system_prompt},
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": self.persona.system_prompt},
             {"role": "user", "content": user_prompt},
         ]
 
@@ -163,14 +368,10 @@ class InvestorExecutor(AgentExecutor):
                 if not tool_defs:
                     return await self._llm.complete(
                         messages=messages,
-                        schema=InvestorAssessment,
+                        schema=schema,
                         budget=budget,
                     )
 
-                # Nudge the model to actually USE tools rather than treat
-                # them as decorative. gpt-4o-mini is conservative with tool
-                # selection by default; without this nudge it tends to
-                # produce the JSON directly.
                 tool_names = [t["function"]["name"] for t in tool_defs]
                 messages = [
                     *messages,
@@ -181,13 +382,9 @@ class InvestorExecutor(AgentExecutor):
                             + ", ".join(tool_names)
                             + ". Before producing your final JSON, decide "
                             "whether any tool would meaningfully strengthen "
-                            "your assessment (verifying TAM claims, sniff-"
-                            "testing unit economics, surfacing relevant "
-                            "comparables, or looking up founder background). "
-                            "If yes, call the tool(s) now. If no, proceed "
-                            "directly to JSON. Quote any tool result you "
-                            "rely on in your `reasoning` field rather than "
-                            "paraphrasing it. Do not pass debate_id or "
+                            "your assessment. If yes, call the tool(s) now. "
+                            "If no, proceed directly to JSON. Quote any tool "
+                            "result you rely on. Do not pass debate_id or "
                             "investor_id in tool arguments — the system "
                             "injects them."
                         ),
@@ -195,9 +392,6 @@ class InvestorExecutor(AgentExecutor):
                 ]
 
                 async def tool_executor(name: str, args: dict[str, Any]) -> dict[str, Any]:
-                    # Auto-inject identity. The model is told (in the system
-                    # prompt) NOT to provide these; if it does anyway, we
-                    # overwrite — server enforces auth via the values we send.
                     args = {**args, "debate_id": debate_id, "investor_id": investor_id}
                     try:
                         budget.check_and_consume_tool_call(investor_id)
@@ -205,32 +399,29 @@ class InvestorExecutor(AgentExecutor):
                         return {
                             "error": "debate_budget_exceeded",
                             "kind": exc.kind,
-                            "summary": (
-                                "Per-debate tool-call cap reached. Do not "
-                                "request further tool calls."
-                            ),
+                            "summary": "Per-debate tool-call cap reached.",
                         }
                     return await toolset.call_tool(name, args)
 
                 return await self._llm.complete_with_tools(
                     messages=messages,
-                    schema=InvestorAssessment,
+                    schema=schema,
                     budget=budget,
                     tools=tool_defs,
                     tool_executor=tool_executor,
                 )
         except Exception as exc:
-            # Any MCP transport failure -> graceful fallback. We keep the
-            # debate going with a tool-less assessment rather than crashing.
             logger.warning(
-                "mcp toolset unavailable investor=%s err=%s; falling back to no-tools",
-                investor_id, exc,
+                "mcp toolset unavailable investor=%s err=%s; tool-less fallback",
+                self.persona.investor_id, exc,
             )
             return await self._llm.complete(
                 messages=messages,
-                schema=InvestorAssessment,
+                schema=schema,
                 budget=budget,
             )
+
+    # ----- helpers -----
 
     def _parse_envelope(self, context: RequestContext) -> dict[str, Any]:
         if context.message is None:
@@ -246,20 +437,12 @@ class InvestorExecutor(AgentExecutor):
             raise ValueError("envelope must be a JSON object")
         if "skill" not in envelope:
             raise ValueError("envelope missing 'skill' field")
-        if envelope.get("skill") == SKILL_ASSESS and "pitch" not in envelope:
-            raise ValueError("assess_pitch envelope missing 'pitch' field")
         return envelope
 
-    def _budget_for(self, envelope: dict[str, Any]) -> DebateBudget:
-        """Build a DebateBudget for this single call.
-
-        Phase 1: each A2A call gets its own ad-hoc budget. Phase 5 will plumb
-        the orchestrator's per-debate budget through so multi-call totals are
-        actually shared. For now, the per-CALL caps still bite correctly.
-        """
+    def _budget_for(self, debate_id: str) -> DebateBudget:
         s = get_settings()
         return DebateBudget(
-            debate_id=str(envelope.get("debate_id") or context_id_fallback(envelope)),
+            debate_id=debate_id,
             limits=BudgetLimits(
                 max_output_tokens_per_call=s.max_output_tokens_per_call,
                 max_output_tokens_per_debate=s.max_output_tokens_per_debate,
@@ -272,8 +455,48 @@ class InvestorExecutor(AgentExecutor):
             ),
         )
 
+    async def _publish_artifact(
+        self,
+        updater: TaskUpdater,
+        skill: str,
+        artifact: dict[str, Any],
+    ) -> None:
+        text_artifact = new_text_artifact(
+            name=f"{self.persona.investor_id}.{skill}",
+            text=json.dumps(artifact),
+            description=f"{self.persona.display_name} — {skill} result",
+        )
+        await updater.add_artifact(text_artifact.parts, name=text_artifact.name)
+        await updater.complete()
 
-def context_id_fallback(envelope: dict[str, Any]) -> str:
+    async def _emit_event(
+        self,
+        debate_id: str,
+        *,
+        sequence: int,
+        phase: str,
+        event_type: str,
+        speaker_id: str,
+        target_id: str | None = None,
+        turn_number: int | None = None,
+        artifact: dict[str, Any] | None = None,
+    ) -> None:
+        """Best-effort fire-and-forget debate_event POST. Wrapped in
+        create_task so a slow webhook doesn't stall the peer loop."""
+        event = {
+            "debate_id": debate_id,
+            "sequence": sequence,
+            "phase": phase,
+            "event_type": event_type,
+            "speaker_id": speaker_id,
+            "target_id": target_id,
+            "turn_number": turn_number,
+            "artifact": artifact,
+        }
+        asyncio.create_task(post_debate_event(debate_id=debate_id, event=event))
+
+
+def _context_id_fallback(envelope: dict[str, Any]) -> str:
     return f"adhoc-{envelope.get('skill', 'unknown')}"
 
 
@@ -281,6 +504,7 @@ __all__ = [
     "SKILL_ASSESS",
     "SKILL_CHALLENGE",
     "SKILL_CLOSING",
+    "SKILL_INITIATE",
     "SKILL_RESPOND",
     "InvestorExecutor",
 ]

@@ -51,6 +51,7 @@ ignore = ["UP042"]
 # Persona prompts are content strings sent verbatim to the LLM; wrapping them
 # leaks whitespace into the model context.
 "**/prompts.py" = ["E501"]
+"**/peer_prompts.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["packages"]

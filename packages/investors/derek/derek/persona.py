@@ -22,7 +22,4 @@ PERSONA = Persona(
     banned_phrases=DEREK_BANNED_PHRASES,
     signature_phrases=DEREK_SIGNATURE_PHRASES,
     assess_pitch_prompt=assess_pitch_user_prompt,
-    challenge_prompt=None,
-    respond_prompt=None,
-    closing_statement_prompt=None,
 )

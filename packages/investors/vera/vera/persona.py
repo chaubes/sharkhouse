@@ -23,7 +23,4 @@ PERSONA = Persona(
     banned_phrases=VERA_BANNED_PHRASES,
     signature_phrases=VERA_SIGNATURE_PHRASES,
     assess_pitch_prompt=assess_pitch_user_prompt,
-    challenge_prompt=None,
-    respond_prompt=None,
-    closing_statement_prompt=None,
 )

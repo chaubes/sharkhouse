@@ -1,16 +1,66 @@
 {
-  "name": "Mira — The Distribution Hawk",
+  "name": "Mira \u2014 The Distribution Hawk",
   "description": "Fictional investor persona focused on go-to-market and CAC. Pragmatic invest-if-CAC-works. Used in a simulation; not a real fund.",
   "version": "1.0.0",
   "url": "http://mira:8102/a2a",
   "protocolVersion": "0.3.0",
-  "capabilities": { "streaming": false, "pushNotifications": false },
-  "defaultInputModes": ["text/plain"],
-  "defaultOutputModes": ["text/plain", "application/json"],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false
+  },
+  "defaultInputModes": [
+    "text/plain"
+  ],
+  "defaultOutputModes": [
+    "text/plain",
+    "application/json"
+  ],
   "skills": [
-    { "id": "assess_pitch", "name": "Opening assessment", "description": "Given a founder pitch, return a structured InvestorAssessment in Mira's voice (fast/casual; CAC- and channel-focused).", "tags": ["pitch", "assessment", "opening"] },
-    { "id": "challenge", "name": "Challenge another investor", "description": "Phase 4 capability.", "tags": ["debate", "peer"] },
-    { "id": "respond", "name": "Respond to a challenge", "description": "Phase 4 capability.", "tags": ["debate", "peer"] },
-    { "id": "closing_statement", "name": "Closing statement", "description": "Phase 3 capability.", "tags": ["closing"] }
+    {
+      "id": "assess_pitch",
+      "name": "Opening assessment",
+      "description": "Given a founder pitch, return a structured InvestorAssessment in Mira's voice (fast/casual; CAC- and channel-focused).",
+      "tags": [
+        "pitch",
+        "assessment",
+        "opening"
+      ]
+    },
+    {
+      "id": "challenge",
+      "name": "Challenge another investor",
+      "description": "Phase 4 capability.",
+      "tags": [
+        "debate",
+        "peer"
+      ]
+    },
+    {
+      "id": "respond",
+      "name": "Respond to a challenge",
+      "description": "Phase 4 capability.",
+      "tags": [
+        "debate",
+        "peer"
+      ]
+    },
+    {
+      "id": "closing_statement",
+      "name": "Closing statement",
+      "description": "Phase 3 capability.",
+      "tags": [
+        "closing"
+      ]
+    },
+    {
+      "id": "initiate_debate",
+      "name": "Initiate peer debate",
+      "description": "Chair-only entrypoint: when invoked, this investor drives a peer-debate pair against target_id for max_turns turns, calling the target back via challenge/respond and emitting debate_event notifications to the Chair after each turn.",
+      "tags": [
+        "debate",
+        "peer",
+        "initiator"
+      ]
+    }
   ]
 }

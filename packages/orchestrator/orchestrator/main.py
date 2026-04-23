@@ -1,14 +1,16 @@
-"""The Chair — orchestrator service (Phase 1 MVP).
+"""The Chair — orchestrator service.
 
-Phase 1 capability:
-- POST /api/pitches : accept pitch text, call Vera's assess_pitch over A2A,
-  return the assessment + debate metadata.
-- GET  /api/debates/{id} : in-memory snapshot.
-- GET  /health : liveness.
+Phase 4 capability:
+- POST /api/pitches            : run a full debate (Phases 1-4) and return
+                                  a snapshot.
+- GET  /api/debates/{id}       : in-memory snapshot.
+- POST /api/debates/{id}/events : webhook investors POST debate_event
+                                   notifications to during peer turns.
+                                   Bearer-auth via A2A_BEARER_TOKEN.
+- GET  /health                 : liveness.
 
-Phases 3+ replace the in-memory store with Postgres, fan out to all 5
-investors, and add the SSE event stream. The route surface is shaped to
-absorb those additions without changes to existing endpoints.
+Phase 5 will replace the in-memory store with Postgres and add the SSE
+event stream.
 """
 
 from __future__ import annotations
@@ -22,22 +24,37 @@ from datetime import UTC, datetime
 from typing import Any, get_args
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from sharkhouse_core.a2a_client import InvestorCallError, call_investor_skill
-from sharkhouse_core.budgets import GlobalConcurrency
+from sharkhouse_core.budgets import (
+    BudgetExceeded,
+    BudgetLimits,
+    DebateBudget,
+    GlobalConcurrency,
+)
+from sharkhouse_core.llm import StructuredLLM
 from sharkhouse_core.settings import InvestorIdName, get_settings
+
+from .chair import (
+    pick_divergent_pairs,
+    run_closing_statements,
+    run_peer_debates,
+    synthesize_verdict,
+)
 
 logger = logging.getLogger(__name__)
 
-# ------------ in-memory store (Phase 3 swaps this for Postgres) ------------
+INVESTORS: tuple[InvestorIdName, ...] = get_args(InvestorIdName)
 
+# ---- in-memory store (Phase 5 swaps for Postgres) ----
 _DEBATES: dict[str, dict[str, Any]] = {}
 _HTTP_CLIENT: httpx.AsyncClient | None = None
 _CONCURRENCY: GlobalConcurrency | None = None
+_CHAIR_LLM: StructuredLLM | None = None
 
 
-# ------------ models ------------
+# ---- request/response models ----
 
 
 class SubmitPitchRequest(BaseModel):
@@ -49,6 +66,10 @@ class SubmitPitchResponse(BaseModel):
     debate_id: str
     status: str
     assessments: dict[str, Any]
+    peer_debate_turns: list[dict[str, Any]] = Field(default_factory=list)
+    closings: dict[str, Any] = Field(default_factory=dict)
+    verdict: dict[str, Any] | None = None
+    events: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class DebateSnapshot(BaseModel):
@@ -58,20 +79,25 @@ class DebateSnapshot(BaseModel):
     created_at: str
     completed_at: str | None
     assessments: dict[str, Any]
+    peer_debate_turns: list[dict[str, Any]] = Field(default_factory=list)
+    closings: dict[str, Any] = Field(default_factory=dict)
+    verdict: dict[str, Any] | None = None
+    events: list[dict[str, Any]] = Field(default_factory=list)
 
 
-# ------------ lifecycle ------------
+# ---- lifecycle ----
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _HTTP_CLIENT, _CONCURRENCY
+    global _HTTP_CLIENT, _CONCURRENCY, _CHAIR_LLM
     settings = get_settings()
     _HTTP_CLIENT = httpx.AsyncClient(timeout=60.0)
     _CONCURRENCY = GlobalConcurrency(limit=settings.max_concurrent_debates)
+    _CHAIR_LLM = StructuredLLM.for_chair(settings)
     logger.info(
-        "orchestrator up investors=%s",
-        list(settings.all_investor_urls()),
+        "orchestrator up investors=%s chair_model=%s",
+        list(settings.all_investor_urls()), settings.chair_model,
     )
     try:
         yield
@@ -80,10 +106,10 @@ async def lifespan(app: FastAPI):
             await _HTTP_CLIENT.aclose()
 
 
-app = FastAPI(title="sharkhouse-orchestrator", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="sharkhouse-orchestrator", version="0.4.0", lifespan=lifespan)
 
 
-# ------------ routes ------------
+# ---- routes ----
 
 
 @app.get("/health")
@@ -91,23 +117,39 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "orchestrator"}
 
 
-INVESTORS: tuple[InvestorIdName, ...] = get_args(InvestorIdName)
+@app.post("/api/debates/{debate_id}/events")
+async def receive_debate_event(
+    debate_id: str,
+    event: dict[str, Any],
+    authorization: str = Header(default=""),
+) -> dict[str, str]:
+    """Investors POST debate_event notifications here during peer turns.
+
+    Bearer auth via A2A_BEARER_TOKEN. Records the event into the in-memory
+    debate record. Phase 5 will fan these out via SSE to a connected UI.
+    """
+    settings = get_settings()
+    expected = f"Bearer {settings.a2a_bearer_token.get_secret_value()}"
+    if authorization != expected:
+        raise HTTPException(401, "invalid bearer token")
+    record = _DEBATES.get(debate_id)
+    if record is None:
+        # Don't 404 — the debate may legitimately have completed before a
+        # late event arrived. Drop quietly.
+        return {"status": "dropped"}
+    record.setdefault("events", []).append(event)
+    return {"status": "recorded"}
 
 
-async def _call_one(
+async def _call_investor_assess(
     investor_id: InvestorIdName,
     pitch: str,
     debate_id: str,
     timeout: float,
 ) -> tuple[InvestorIdName, dict[str, Any] | dict[str, str]]:
-    """Wrap a single investor call so asyncio.gather can collect failures
-    alongside successes without one bad investor killing the debate.
-
-    NOTE: each parallel call gets its own httpx client. The a2a-sdk's
-    Client.close() closes the underlying httpx, so a SHARED client gets
-    yanked out from under sibling tasks the moment the first one finishes.
-    Per-task clients cost a bit of socket setup but the LLM call dominates.
-    """
+    """Phase 1 helper. Each parallel call gets its OWN httpx client (the
+    a2a-sdk Client.close() closes the underlying httpx, so a shared
+    client gets yanked out from under sibling tasks)."""
     try:
         result = await call_investor_skill(
             investor_id=investor_id,
@@ -119,24 +161,24 @@ async def _call_one(
         )
         return investor_id, result
     except InvestorCallError as exc:
-        logger.warning(
-            "investor call failed debate=%s investor=%s err=%s",
-            debate_id, investor_id, exc,
-        )
+        logger.warning("phase1 call failed inv=%s err=%s", investor_id, exc)
         return investor_id, {"status": "withdrew", "error": str(exc)}
-    except Exception as exc:  # noqa: BLE001 — never crash the debate
-        logger.exception(
-            "unexpected investor failure debate=%s investor=%s",
-            debate_id, investor_id,
-        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("unexpected phase1 failure inv=%s", investor_id)
         return investor_id, {"status": "withdrew", "error": f"unexpected: {exc}"}
 
 
 @app.post("/api/pitches", response_model=SubmitPitchResponse)
 async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchResponse:
-    """Phase 3: parallel fan-out to all 5 investors. Each runs in parallel;
-    one failing investor is recorded as 'withdrew' but does not block the
-    others or fail the debate."""
+    """Run a full 4-phase debate.
+
+    Phase 1: parallel opening assessments from all 5 investors.
+    Phase 2: pick most-divergent pairs, sequentially run initiate_debate
+             on each. Investors talk peer-to-peer; Chair only observes
+             via the debate_event webhook.
+    Phase 3: parallel closing statements with full transcript injected.
+    Phase 4: Chair-internal LLM synthesis -> Verdict.
+    """
     settings = get_settings()
     debate_id = str(uuid.uuid4())
 
@@ -150,32 +192,92 @@ async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchResponse:
         "created_at": datetime.now(UTC).isoformat(),
         "completed_at": None,
         "assessments": {},
+        "peer_debate_turns": [],
+        "closings": {},
+        "verdict": None,
+        "events": [],
     }
     _DEBATES[debate_id] = record
 
+    # The Chair's verdict synthesis call needs a bigger per-call cap than
+    # investors do (it summarises 5 closings + peer turns). Per-debate
+    # cap and peer/turn caps stay the same.
+    env_limits = BudgetLimits.from_env()
+    chair_budget = DebateBudget(
+        debate_id=debate_id,
+        limits=BudgetLimits(
+            **{**env_limits.__dict__, "max_output_tokens_per_call": 1500},
+        ),
+    )
+
     try:
+        # ----- Phase 1: opening assessments (parallel) -----
+        logger.info("phase1 start debate=%s", debate_id)
         results = await asyncio.gather(
             *(
-                _call_one(inv, req.pitch, debate_id, settings.per_phase_timeout_seconds)
+                _call_investor_assess(inv, req.pitch, debate_id, settings.per_phase_timeout_seconds)
                 for inv in INVESTORS
             )
         )
         record["assessments"] = dict(results)
-
-        # Debate is "completed" if AT LEAST ONE investor produced a real
-        # assessment (per spec §3.4 graceful degradation rule).
         produced = sum(
             1 for v in record["assessments"].values()
             if isinstance(v, dict) and v.get("investor_id") in INVESTORS
         )
-        record["status"] = "completed" if produced > 0 else "failed"
-        record["completed_at"] = datetime.now(UTC).isoformat()
+        if produced == 0:
+            record["status"] = "failed"
+            record["completed_at"] = datetime.now(UTC).isoformat()
+            return _build_response(record)
 
-        return SubmitPitchResponse(
-            debate_id=debate_id,
-            status=record["status"],
-            assessments=record["assessments"],
+        # ----- Phase 2: peer debates (sequential pairs) -----
+        pairs = pick_divergent_pairs(
+            record["assessments"], max_pairs=settings.max_peer_pairs_per_debate,
         )
+        logger.info("phase2 pairs=%s", pairs)
+        if pairs:
+            pair_results = await run_peer_debates(
+                debate_id=debate_id,
+                pitch=req.pitch,
+                assessments=record["assessments"],
+                pairs=pairs,
+                timeout=settings.per_phase_timeout_seconds * 4,
+            )
+            # Flatten transcripts across pairs into a single ordered list
+            # (each turn already has its own metadata so they're self-describing).
+            for pair_result in pair_results:
+                if isinstance(pair_result, dict) and pair_result.get("transcript"):
+                    record["peer_debate_turns"].extend(pair_result["transcript"])
+            record["pair_results"] = pair_results
+
+        # ----- Phase 3: closing statements (parallel) -----
+        logger.info("phase3 start debate=%s", debate_id)
+        record["closings"] = await run_closing_statements(
+            debate_id=debate_id,
+            pitch=req.pitch,
+            assessments=record["assessments"],
+            peer_debate_turns=record["peer_debate_turns"],
+            timeout=settings.per_phase_timeout_seconds,
+        )
+
+        # ----- Phase 4: Chair verdict synthesis -----
+        logger.info("phase4 start debate=%s", debate_id)
+        try:
+            verdict = await synthesize_verdict(
+                debate_id=debate_id,
+                pitch=req.pitch,
+                closings=record["closings"],
+                peer_debate_turns=record["peer_debate_turns"],
+                chair_llm=_CHAIR_LLM,  # type: ignore[arg-type]
+                budget=chair_budget,
+            )
+            record["verdict"] = verdict.model_dump()
+        except (BudgetExceeded, Exception) as exc:  # noqa: BLE001
+            logger.exception("verdict synthesis failed debate=%s", debate_id)
+            record["verdict"] = {"status": "failed", "error": str(exc)}
+
+        record["status"] = "completed"
+        record["completed_at"] = datetime.now(UTC).isoformat()
+        return _build_response(record)
     finally:
         if _CONCURRENCY is not None:
             _CONCURRENCY.release(debate_id)
@@ -186,10 +288,22 @@ def get_debate(debate_id: str) -> DebateSnapshot:
     record = _DEBATES.get(debate_id)
     if record is None:
         raise HTTPException(404, "debate not found")
-    return DebateSnapshot(**record)
+    return DebateSnapshot(**{k: v for k, v in record.items() if k in DebateSnapshot.model_fields})
 
 
-# ------------ entrypoint ------------
+def _build_response(record: dict[str, Any]) -> SubmitPitchResponse:
+    return SubmitPitchResponse(
+        debate_id=record["debate_id"],
+        status=record["status"],
+        assessments=record["assessments"],
+        peer_debate_turns=record.get("peer_debate_turns", []),
+        closings=record.get("closings", {}),
+        verdict=record.get("verdict"),
+        events=record.get("events", []),
+    )
+
+
+# ---- entrypoint ----
 
 
 def run() -> None:
