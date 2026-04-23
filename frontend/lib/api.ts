@@ -94,17 +94,49 @@ export function isChallenge(t: PeerTurn): t is InvestorChallenge {
   return (t as InvestorChallenge).attack_points !== undefined;
 }
 
+// ---------- guardrail responses ----------
+
+export interface GuardrailRejection {
+  verdict: "reject" | "needs_pii_confirmation";
+  reasons: string[];
+  redacted_pitch?: string | null;
+  pii_findings?: Record<string, number>;
+  moderation_categories?: string[];
+}
+
+export class GuardrailError extends Error {
+  detail: GuardrailRejection;
+  constructor(detail: GuardrailRejection) {
+    super(detail.reasons.join(" "));
+    this.name = "GuardrailError";
+    this.detail = detail;
+  }
+}
+
 // ---------- API ----------
 
 export async function submitPitch(input: {
   pitch: string;
   title?: string;
+  confirmed_redacted?: boolean;
 }): Promise<DebateResponse> {
   const r = await fetch(`${ORCHESTRATOR_URL}/api/pitches`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
+  if (r.status === 400 || r.status === 422) {
+    // Guardrail rejection / needs_pii_confirmation. Surface as a typed
+    // error so the form can render the right UI.
+    const body = await r.json().catch(() => ({}));
+    const detail = (body?.detail || body) as GuardrailRejection;
+    if (
+      detail &&
+      (detail.verdict === "reject" || detail.verdict === "needs_pii_confirmation")
+    ) {
+      throw new GuardrailError(detail);
+    }
+  }
   if (!r.ok) {
     const text = await r.text();
     throw new Error(`HTTP ${r.status}: ${text || r.statusText}`);

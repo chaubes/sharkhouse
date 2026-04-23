@@ -34,6 +34,7 @@ from sharkhouse_core.budgets import (
     DebateBudget,
     GlobalConcurrency,
 )
+from sharkhouse_core.guardrails import run_input_guardrails
 from sharkhouse_core.llm import StructuredLLM
 from sharkhouse_core.settings import InvestorIdName, get_settings
 
@@ -61,6 +62,27 @@ _CHAIR_LLM: StructuredLLM | None = None
 class SubmitPitchRequest(BaseModel):
     pitch: str = Field(..., min_length=200, max_length=5000)
     title: str | None = Field(default=None, max_length=200)
+    # Set by the frontend to confirm "yes I've reviewed the redacted
+    # version, run that one". When True the orchestrator skips the PII
+    # gate (the pitch text is already the redacted version returned by
+    # a prior submit attempt).
+    confirmed_redacted: bool = False
+
+
+class GuardrailRejection(BaseModel):
+    """Returned (HTTP 422 / 400) when guardrails block a pitch.
+
+    422 = needs_pii_confirmation; the frontend should show the
+          redacted_pitch and ask the user to re-submit with
+          confirmed_redacted=true.
+    400 = reject (size / injection / moderation); show reasons inline.
+    """
+
+    verdict: str
+    reasons: list[str]
+    redacted_pitch: str | None = None
+    pii_findings: dict[str, int] = Field(default_factory=dict)
+    moderation_categories: list[str] = Field(default_factory=list)
 
 
 class SubmitPitchResponse(BaseModel):
@@ -193,6 +215,13 @@ async def _call_investor_assess(
 async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchResponse:
     """Run a full 4-phase debate.
 
+    Two-phase submit flow (spec §6.3 PII handling):
+    - First call runs input guardrails. If PII is detected, returns 422
+      with the redacted version + a `needs_pii_confirmation` payload.
+      The frontend shows the redaction and asks the user to re-submit
+      with confirmed_redacted=true.
+    - Injection / size / moderation rejections return 400 with reasons.
+
     Phase 1: parallel opening assessments from all 5 investors.
     Phase 2: pick most-divergent pairs, sequentially run initiate_debate
              on each. Investors talk peer-to-peer; Chair only observes
@@ -201,8 +230,33 @@ async def submit_pitch(req: SubmitPitchRequest) -> SubmitPitchResponse:
     Phase 4: Chair-internal LLM synthesis -> Verdict.
     """
     settings = get_settings()
-    debate_id = str(uuid.uuid4())
 
+    # ----- Input guardrails (run BEFORE allocating a debate_id) -----
+    # If the user already confirmed a redacted version we still re-run
+    # everything except the PII gate (defence-in-depth in case the
+    # confirmed text gained new PII or injection markers via edits).
+    guardrail = await run_input_guardrails(req.pitch)
+    if guardrail.verdict == "reject":
+        raise HTTPException(
+            400,
+            detail=GuardrailRejection(
+                verdict="reject",
+                reasons=guardrail.reasons,
+                moderation_categories=guardrail.moderation_categories,
+            ).model_dump(),
+        )
+    if guardrail.verdict == "needs_pii_confirmation" and not req.confirmed_redacted:
+        raise HTTPException(
+            422,
+            detail=GuardrailRejection(
+                verdict="needs_pii_confirmation",
+                reasons=guardrail.reasons,
+                redacted_pitch=guardrail.redacted_pitch,
+                pii_findings=guardrail.pii_findings,
+            ).model_dump(),
+        )
+
+    debate_id = str(uuid.uuid4())
     if _CONCURRENCY is None or not _CONCURRENCY.try_acquire(debate_id):
         raise HTTPException(503, "max concurrent debates reached, try again later")
 

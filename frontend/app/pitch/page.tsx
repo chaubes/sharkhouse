@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { submitPitch } from "@/lib/api";
+import { GuardrailError, submitPitch, type GuardrailRejection } from "@/lib/api";
 
 const SAMPLES: Record<string, { title: string; body: string }> = {
   toothbase: {
@@ -67,24 +67,47 @@ export default function PitchPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [guardrail, setGuardrail] = useState<GuardrailRejection | null>(null);
+
   const charCount = pitch.length;
   const valid = charCount >= 200 && charCount <= 5000 && !busy;
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!valid) return;
+  async function doSubmit(text: string, opts: { confirmed?: boolean } = {}) {
     setBusy(true);
     setError(null);
+    setGuardrail(null);
     try {
-      const result = await submitPitch({ pitch, title: title || undefined });
-      router.push(`/debate/${result.debate_id}?prefetch=1`);
-      // The debate response is large; stash it on session storage so the
-      // debate page can render immediately without a second round-trip.
+      const result = await submitPitch({
+        pitch: text,
+        title: title || undefined,
+        confirmed_redacted: opts.confirmed,
+      });
       sessionStorage.setItem(`debate:${result.debate_id}`, JSON.stringify(result));
+      router.push(`/debate/${result.debate_id}?prefetch=1`);
     } catch (err) {
-      setError((err as Error).message);
+      if (err instanceof GuardrailError) {
+        setGuardrail(err.detail);
+      } else {
+        setError((err as Error).message);
+      }
       setBusy(false);
     }
+  }
+
+  function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!valid) return;
+    void doSubmit(pitch);
+  }
+
+  function onAcceptRedacted() {
+    if (!guardrail?.redacted_pitch) return;
+    setPitch(guardrail.redacted_pitch);
+    void doSubmit(guardrail.redacted_pitch, { confirmed: true });
+  }
+
+  function onEditPitch() {
+    setGuardrail(null);
   }
 
   function loadSample(key: keyof typeof SAMPLES) {
@@ -163,6 +186,67 @@ export default function PitchPage() {
         {error && (
           <div className="text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-3 py-2">
             {error}
+          </div>
+        )}
+
+        {guardrail?.verdict === "reject" && (
+          <div className="text-sm border border-rose-500/40 bg-rose-500/10 rounded p-4">
+            <div className="text-rose-300 font-semibold mb-2">
+              The sharks won&rsquo;t see this pitch.
+            </div>
+            <ul className="text-rose-200/80 text-sm space-y-1">
+              {guardrail.reasons.map((r, i) => (
+                <li key={i}>· {r}</li>
+              ))}
+            </ul>
+            {guardrail.moderation_categories && guardrail.moderation_categories.length > 0 && (
+              <div className="text-xs text-rose-300/60 mt-2">
+                moderation flags: {guardrail.moderation_categories.join(", ")}
+              </div>
+            )}
+          </div>
+        )}
+
+        {guardrail?.verdict === "needs_pii_confirmation" && guardrail.redacted_pitch && (
+          <div className="text-sm border border-amber-500/40 bg-amber-500/10 rounded p-4 space-y-3">
+            <div className="text-amber-300 font-semibold">
+              Looks like personal data in there.
+            </div>
+            <p className="text-amber-100/80 text-xs leading-relaxed">
+              We found{" "}
+              {Object.entries(guardrail.pii_findings || {}).map(
+                ([kind, n], i, arr) => (
+                  <span key={kind}>
+                    <strong>{n}</strong> {kind.replace("_", " ")}
+                    {i < arr.length - 1 ? ", " : ""}
+                  </span>
+                )
+              )}{" "}
+              and redacted it. Review the version below; if it still says what
+              you want it to, run with the redacted version. Otherwise edit
+              your original pitch.
+            </p>
+            <pre className="bg-slate-900/60 border border-amber-500/20 rounded p-3 text-xs text-amber-100/90 font-mono whitespace-pre-wrap max-h-64 overflow-y-auto">
+              {guardrail.redacted_pitch}
+            </pre>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={onAcceptRedacted}
+                disabled={busy}
+                className="px-4 py-2 bg-amber-400 text-slate-900 text-sm font-semibold rounded hover:bg-amber-300 transition disabled:opacity-30"
+              >
+                Use redacted version
+              </button>
+              <button
+                type="button"
+                onClick={onEditPitch}
+                disabled={busy}
+                className="px-4 py-2 bg-slate-800 text-slate-200 text-sm rounded hover:bg-slate-700 transition disabled:opacity-30"
+              >
+                Edit pitch
+              </button>
+            </div>
           </div>
         )}
 

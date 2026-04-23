@@ -60,9 +60,24 @@ class StructuredLLM:
         self._settings = settings or get_settings()
         self._model = model
         self._temperature = temperature
-        self._client = client or AsyncOpenAI(
+        raw_client = client or AsyncOpenAI(
             api_key=self._settings.openai_api_key.get_secret_value()
         )
+        # Auto-wrap with LangSmith tracing when enabled. ``wrap_openai`` is
+        # idempotent for already-wrapped clients and a no-op when the
+        # LANGSMITH_TRACING env is unset / falsy. Each call's thread_id
+        # propagates via the OpenAI ``metadata`` kwarg (LangSmith reads
+        # ``metadata.thread_id`` to group calls under one trace tree).
+        if self._settings.langsmith_tracing and client is None:
+            try:
+                from langsmith.wrappers import wrap_openai
+
+                self._client = wrap_openai(raw_client)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("langsmith wrap failed; tracing disabled. err=%s", exc)
+                self._client = raw_client
+        else:
+            self._client = raw_client
 
     @classmethod
     def for_investor(cls, settings: Settings | None = None) -> StructuredLLM:
@@ -82,6 +97,7 @@ class StructuredLLM:
         budget: DebateBudget,
         max_tokens: int | None = None,
         max_parse_retries: int = 2,
+        thread_id: str | None = None,
     ) -> T:
         """Call the model and parse the response into ``schema``.
 
@@ -100,6 +116,12 @@ class StructuredLLM:
         attempt = 0
         last_error = ""
         retry_messages = list(messages)
+        # OpenAI's metadata kwarg is the simplest way to propagate the
+        # debate_id; LangSmith picks up `metadata.thread_id` to group
+        # all calls in one debate under one trace tree.
+        extra_kwargs: dict[str, Any] = {}
+        if thread_id:
+            extra_kwargs["metadata"] = {"thread_id": thread_id}
 
         while attempt <= max_parse_retries:
             try:
@@ -109,6 +131,7 @@ class StructuredLLM:
                     temperature=self._temperature,
                     max_tokens=cap,
                     response_format={"type": "json_object"},
+                    **extra_kwargs,
                 )
             except Exception as exc:
                 logger.exception("openai call failed model=%s attempt=%d", self._model, attempt)
