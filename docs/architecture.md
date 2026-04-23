@@ -199,6 +199,109 @@ review demands it.
 
 ---
 
+## Multi-framework interop
+
+The real demonstration of A2A's value is framework-agnostic
+interoperability: **the same wire protocol, three internal frameworks,
+zero awareness in the calling code.**
+
+```mermaid
+graph TB
+    Chair[Chair<br/>orchestrator<br/>a2a-sdk client]
+
+    subgraph fw1["OpenAI SDK direct"]
+        Vera[Vera<br/>StructuredLLM]
+        Mira[Mira<br/>StructuredLLM]
+        Priya[Priya<br/>StructuredLLM]
+    end
+
+    subgraph fw2["LangGraph"]
+        Hiro[Hiro<br/>create_react_agent<br/>+ langchain-mcp-adapters]
+    end
+
+    subgraph fw3["Google ADK"]
+        Derek[Derek<br/>LlmAgent<br/>+ LiteLlm → OpenAI]
+    end
+
+    Chair -- A2A JSON-RPC --> Vera
+    Chair -- A2A JSON-RPC --> Hiro
+    Chair -- A2A JSON-RPC --> Mira
+    Chair -- A2A JSON-RPC --> Derek
+    Chair -- A2A JSON-RPC --> Priya
+
+    Hiro -. peer A2A .-> Derek
+    Vera -. peer A2A .-> Mira
+```
+
+Every box exposes the identical A2A surface:
+
+- `GET /.well-known/agent-card.json` — agent card with the same 5
+  skills (`assess_pitch`, `challenge`, `respond`, `closing_statement`,
+  `initiate_debate`)
+- `POST /a2a` — JSON-RPC with the same v0.3 method set
+
+The framework difference is ONLY visible inside
+`_handle_assess()`. Peer-debate skills (`challenge`, `respond`, etc.)
+all go through the shared OpenAI-direct path in every investor —
+the framework showcase is already visible in Phase 1 openings, no
+need to quintuple the surface area.
+
+### Why each investor picked its framework
+
+**Vera / Mira / Priya → direct OpenAI SDK.** The baseline. Shows
+what you write when you want full control over the model call:
+retry-with-correction, explicit `max_tokens`, LangSmith metadata
+propagation, Pydantic structured output. All in a ~160-line wrapper
+(`core/llm.py` `StructuredLLM`).
+
+**Hiro → LangGraph `create_react_agent`.** Hiro's technical-
+defensibility check is a natural ReAct loop: read pitch → maybe
+call a tool (`comparables_lookup` to check prior art;
+`tam_sanity_check` to verify market claims) → reason → produce
+output. That's what ReAct agents do. LangGraph ships the prebuilt,
+and `langchain-mcp-adapters` bridges our MCP server's tools into
+LangChain's tool interface automatically. The ReAct agent reasons
+across tool calls; we only need to supply the persona prompt and
+the response schema.
+
+**Derek → Google ADK `LlmAgent` + `LiteLlm`.** Derek's contrarian
+voice is single-shot synthesis — no tool calls, just the model
+reading the pitch and producing a structured verdict with ADK's
+declarative `output_schema`. ADK's native model is Gemini; LiteLLM
+is the community shim that lets ADK talk to OpenAI (or any other
+provider) instead. It's a different programming model from
+LangGraph — declarative agent definition, session-based runners,
+event streams — and you can feel the different-ness when you
+read `_template/adk_executor.py`.
+
+### What stays identical
+
+The agent card, the JSON-RPC method set, the skill signatures, the
+peer-call wrapper — all 100% unchanged across the three frameworks.
+That's the entire point of the A2A protocol: you can mix frameworks
+inside one application and nobody calling you cares which you
+chose. Swap Derek from ADK to CrewAI tomorrow: as long as
+`_handle_assess` returns an `InvestorAssessment` and the agent card
+stays the same, the rest of the app doesn't notice.
+
+### Code structure
+
+```
+investor_template/
+├── executor.py              # Base: OpenAIInvestorExecutor (StructuredLLM)
+├── langgraph_executor.py    # Hiro: overrides _handle_assess only
+├── adk_executor.py          # Derek: overrides _handle_assess only
+└── server.py                # build_app(persona, executor=<any>)
+                             # run_investor(persona, executor=<any>)
+```
+
+Each framework-specific executor is ~120 lines and inherits ALL
+other behaviour (peer debate, closing statement, initiate_debate,
+envelope parsing, artifact publishing) from the OpenAI base. The
+delta is exactly where you want it: visible, narrow, overrideable.
+
+---
+
 ## Guardrail pipeline
 
 ```mermaid

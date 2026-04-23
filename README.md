@@ -40,6 +40,31 @@ divergent pairs for peer debate and synthesises the final verdict.
 
 ---
 
+## Three frameworks, one wire protocol
+
+The real demonstration of A2A's value is **framework-agnostic
+interop**. The five investors are implemented with three different
+agent frameworks:
+
+| Investor | Framework | Why |
+|---|---|---|
+| Vera, Mira, Priya | **OpenAI SDK (direct)** | Minimalist reference implementation via our `StructuredLLM` wrapper — one less abstraction when calling models |
+| **Hiro** | **LangGraph** (`create_react_agent`) + **langchain-mcp-adapters** | Defensibility checks are a natural ReAct loop — think → maybe-call-tools → think → output |
+| **Derek** | **Google ADK** (`LlmAgent` + `LiteLlm`) | Declarative `output_schema`-driven structured output; LiteLLM bridges ADK to OpenAI |
+
+**The Chair's A2A client calls all five identically.** It doesn't
+know — and doesn't need to know — which framework each investor uses
+internally. Peer debates in Phase 2 cross framework boundaries
+transparently (Hiro on LangGraph can argue with Derek on ADK, because
+both speak the same A2A wire protocol). That's the point of an open
+protocol: pick the framework that fits your agent, keep interop for
+free.
+
+See [docs/architecture.md](./docs/architecture.md) for the detailed
+framework breakdown and sequence diagrams.
+
+---
+
 ## A four-phase debate
 
 ```
@@ -336,17 +361,19 @@ None of these are launch blockers. The full demo loop runs.
 
 | Phase | Status |
 |---|---|
-| 0 — Scaffolding, CI, commit checks       | ✅ |
-| 1 — Vera as a real A2A server                 | ✅ |
-| 2 — MCP tools (4 tools, rate-limited)         | ✅ |
-| 3 — All 5 personas tuned, parallel fan-out    | ✅ |
-| 4 — Peer-to-peer A2A + Chair verdict          | ✅ |
-| 5 — Input guardrails + LangSmith              | ✅ |
-| 5b — Postgres / Presidio / Prompt-Guard-2     | deferred |
-| 6 — Next.js frontend                          | ✅ |
-| 6b — SSE streaming + OG images                | deferred |
-| 7 — Persona-distinctness eval                 | deferred |
-| 8 — README + launch                           | in progress |
+| 0 — Scaffolding, CI, commit checks              | ✅ |
+| 1 — Vera as a real A2A server                        | ✅ |
+| 2 — MCP tools (4 tools, rate-limited)                | ✅ |
+| 3 — All 5 personas tuned, parallel fan-out           | ✅ |
+| 4 — Peer-to-peer A2A + Chair verdict                 | ✅ |
+| 5 — Input guardrails + LangSmith                     | ✅ |
+| 5b — Postgres persistence (permalinks across restart) | ✅ |
+| 6 — Next.js frontend                                 | ✅ |
+| 6b — SSE live streaming                              | ✅ |
+| Multi-framework — LangGraph (Hiro) + Google ADK (Derek) | ✅ |
+| 5c — Presidio / Prompt-Guard-2 / Redis SSE fan-out   | deferred |
+| 7 — Persona-distinctness eval                        | deferred |
+| 8 — README + launch                                  | in progress |
 
 76 unit tests, no secrets in repo, commit checks CI clean.
 
