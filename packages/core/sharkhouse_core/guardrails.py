@@ -1,6 +1,6 @@
 """Pre-LLM input guardrails for sharkhouse pitches.
 
-Per spec §6.3 the orchestrator MUST run these BEFORE handing a pitch to
+The orchestrator MUST run these BEFORE handing a pitch to
 any investor. Three failure modes:
 
 1. **reject** — the pitch is structurally bad (too small/large), contains

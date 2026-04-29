@@ -1,10 +1,10 @@
 """Hiro's persona contract — the deep-tech skeptic.
 
-Per spec §6.5, every investor's system prompt has the same structural
-sections. The persona-specific content is what differs. Hiro's role
-is to be the technical defensibility check — the investor who asks
-"could this be cloned in a weekend?" and stays cold to founder
-charisma until that question is answered.
+Every investor's system prompt has the same structural sections. The
+persona-specific content is what differs. Hiro's role is to be the
+technical defensibility check — the investor who asks "could this be
+cloned in a weekend?" and stays cold to founder charisma until that
+question is answered.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Hard-cap budget enforcement for a single debate.
 
-Every limit listed in spec §6.2 lives here. The orchestrator constructs one
+Every hard-budget limit lives here. The orchestrator constructs one
 ``DebateBudget`` per debate and calls ``check_and_consume`` (or one of the
 typed helpers) before every A2A call, tool call, or token-spending operation.
 
@@ -237,7 +237,7 @@ class DebateBudget:
 
 
 class GlobalConcurrency:
-    """Process-wide cap on concurrent active debates (spec §6.2)."""
+    """Process-wide cap on concurrent active debates."""
 
     def __init__(self, limit: int | None = None) -> None:
         self._limit = limit if limit is not None else _env_int("SHARKHOUSE_MAX_CONCURRENT_DEBATES", 8)

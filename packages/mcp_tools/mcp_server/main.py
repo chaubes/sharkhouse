@@ -1,6 +1,6 @@
 """sharkhouse MCP server.
 
-Exposes the four tools defined in spec §5 over the streamable HTTP transport
+Exposes four tools over the streamable HTTP transport
 at ``/mcp``. Includes a ``/health`` endpoint so docker-compose can probe
 liveness.
 

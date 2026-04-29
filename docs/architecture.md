@@ -90,7 +90,7 @@ sequenceDiagram
     F->>C: POST /api/pitches { pitch, title }
 
     rect rgb(40, 50, 60)
-    Note over C: Guardrails (spec §6.3)<br/>size → injection → PII → moderation
+    Note over C: Guardrails<br/>size → injection → PII → moderation
     C->>C: run_input_guardrails(pitch)
     end
 
@@ -176,8 +176,8 @@ sequenceDiagram
 
 ### Why initiator-driven peer loops?
 
-The spec describes a fully distributed model: "Vera calls Derek's
-challenge skill, Derek calls Vera's respond skill, …". We implement an
+A fully distributed model would have "Vera calls Derek's challenge
+skill, Derek calls Vera's respond skill, …". We implement an
 **initiator-driven** variant: the chosen investor (Vera) makes every
 outbound A2A call; the target (Derek) only responds to incoming calls.
 
@@ -434,13 +434,13 @@ Each phase consumes from the same `DebateBudget`. Specific consumers:
 `BudgetExceeded` short-circuits the rest of the call path. The
 orchestrator catches it, marks the debate as `budget_exceeded` in the
 status, and returns the partial state to the user. This is the "graceful
-failure, not exceed" rule from spec §6.2.
+failure, not exceed" rule.
 
 ---
 
 ## Persona contract
 
-Every investor system prompt follows the §6.5 structure. Sample
+Every investor system prompt follows the persona-contract structure. Sample
 skeleton (Vera's actual prompt is more specific):
 
 ```

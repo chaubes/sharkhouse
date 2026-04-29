@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     investor_url_derek: str = Field("http://derek:8103", alias="INVESTOR_URL_DEREK")
     investor_url_priya: str = Field("http://priya:8104", alias="INVESTOR_URL_PRIYA")
 
-    # ---- Budgets (spec §6.2) ----
+    # ---- Budgets ----
     max_peer_turns_per_pair: int = Field(4, alias="SHARKHOUSE_MAX_PEER_TURNS_PER_PAIR")
     max_peer_pairs_per_debate: int = Field(2, alias="SHARKHOUSE_MAX_PEER_PAIRS_PER_DEBATE")
     max_a2a_calls_per_debate: int = Field(20, alias="SHARKHOUSE_MAX_A2A_CALLS_PER_DEBATE")

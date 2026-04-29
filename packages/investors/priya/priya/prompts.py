@@ -1,8 +1,8 @@
 """Priya's persona contract — the mission investor.
 
-Per spec §6.5. Priya's job is to be the warm, slow-thinking second-order
-voice — the investor who asks "and then what?" and pushes on founder
-character. She leans invest when others lean pass.
+Priya's job is to be the warm, slow-thinking second-order voice — the
+investor who asks "and then what?" and pushes on founder character. She
+leans invest when others lean pass.
 """
 
 from __future__ import annotations

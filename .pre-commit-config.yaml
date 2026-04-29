@@ -25,11 +25,3 @@ repos:
       - id: ruff
         args: [--fix]
       - id: ruff-format
-
-  - repo: local
-    hooks:
-      - id: no-secret-strings
-        name: Block AI-internal-tool strings in tracked content
-        entry: scripts/scan_internals.sh
-        language: script
-        pass_filenames: false

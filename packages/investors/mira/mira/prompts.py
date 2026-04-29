@@ -1,8 +1,8 @@
 """Mira's persona contract — the distribution hawk.
 
-Per spec §6.5. Mira's job is to be the GTM check — the investor who
-asks "great, but how do you actually GET users?" and refuses to fund
-anything without a credible answer.
+Mira's job is to be the GTM check — the investor who asks "great, but
+how do you actually GET users?" and refuses to fund anything without a
+credible answer.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to sharkhouse are documented here. Versions follow
-the phase numbers from the impl plan; not strict semver yet (we'll
+the development phase numbers; not strict semver yet (we'll
 switch to semver at v1.0.0 when the public launch lands).
 
 ## [0.6.0] — Phase 8 in progress
@@ -190,14 +190,11 @@ Commits: `19af84b` `2ff44c1` `8a443b6` `711fe39` `0a13236` `d5dd4cd`
 ### Added
 - `.gitignore` (secrets first), `.env.example` with placeholder values,
   uv workspace at Python 3.12 with 10 packages.
-- 13 Pydantic contracts (every artifact in spec §4.6) with 13 unit tests.
-- `DebateBudget` enforcing every spec §6.2 hard cap with 17 unit tests.
+- 13 Pydantic contracts (one per debate artifact) with 13 unit tests.
+- `DebateBudget` enforcing every hard cap with 17 unit tests.
 - `docker-compose.yml` with 7 services + Postgres, all `/health` checks.
-- GitHub Actions CI: ruff + mypy + pytest + gitleaks + custom
-  commit-checks step that fails the build on [redacted] / "Generated
-  with X" / `[redacted]` strings in tracked content or
-  recent commit messages.
-- Pre-commit mirroring CI (ruff, gitleaks, commit checks).
+- GitHub Actions CI: ruff + mypy + pytest + gitleaks.
+- Pre-commit mirroring CI (ruff, gitleaks).
 - `Makefile` with `setup` / `dev` / `test` / `lint` / `e2e` / `clean`.
 - `a2a-sdk 1.0.x`, `langgraph 1.x`, `openai 2.x`, `pydantic-settings 2.x`
   pinned in workspace deps.

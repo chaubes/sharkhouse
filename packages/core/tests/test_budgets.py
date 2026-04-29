@@ -1,4 +1,4 @@
-"""Every budget in spec §6.2 must trigger correctly. These tests are load-bearing."""
+"""Every budget must trigger correctly. These tests are load-bearing."""
 
 from __future__ import annotations
 

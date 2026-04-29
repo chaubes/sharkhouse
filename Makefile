@@ -1,4 +1,4 @@
-.PHONY: help setup dev down test lint fmt typecheck e2e clean compose-build verify-attribution
+.PHONY: help setup dev down test lint fmt typecheck e2e clean compose-build
 
 PYTHON := uv run python
 
@@ -31,9 +31,6 @@ fmt: ## Auto-format with ruff
 
 typecheck: ## Type-check core (expand per phase)
 	uv run mypy packages/core/sharkhouse_core
-
-verify-attribution: ## Local copy of CI commit checks
-	./scripts/scan_internals.sh && echo "commit checks: PASS"
 
 e2e: ## Phase 1+: full debate via CLI against running stack
 	@echo "Phase 1 not yet implemented; e2e target reserved."

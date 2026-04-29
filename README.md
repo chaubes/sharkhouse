@@ -143,8 +143,7 @@ Each turn is a real A2A `Task` with its own `taskId`, sharing
 `contextId = debate_id` so the lineage is traceable. After every turn,
 the speaker fires a `debate_event` webhook to the Chair so the UI can
 show the debate progressing. Hard turn-cap enforcement re-checks on
-every iteration body, not just at entry — a bug-class the spec
-flagged explicitly and which our test suite covers.
+every iteration body, not just at entry — covered by the test suite.
 
 The implementation is **initiator-driven**: the chosen investor makes
 every outbound A2A call (target only responds). A fully distributed
@@ -184,7 +183,7 @@ uses `web_search` sparingly for character context.
 
 ## Hard budgets
 
-Every limit in spec §6.2 is enforced at the orchestrator layer, NOT via
+Every budget below is enforced at the orchestrator layer, NOT via
 prompts. Breach is a graceful failure (the debate ends with a clear
 reason) — never a runaway.
 
@@ -265,7 +264,7 @@ sharkhouse/
 │   ├── investors/                # Five A2A servers + shared template
 │   │   ├── _template/            # Shared base: executor, persona, peer client, peer prompts
 │   │   ├── vera/  hiro/  mira/  derek/  priya/
-│   │   │   ├── prompts.py        # Persona contract per spec §6.5
+│   │   │   ├── prompts.py        # Persona contract
 │   │   │   ├── persona.py        # Persona dataclass (system prompt + signature/banned phrases)
 │   │   │   ├── agent_card.json   # A2A skill manifest
 │   │   │   └── __main__.py       # uvicorn entrypoint
@@ -276,7 +275,7 @@ sharkhouse/
 ├── samples/                      # 3 test pitches: dentist_crm, saas_with_numbers, weak_pitch
 ├── infra/docker/                 # Shared Python base Dockerfile
 ├── docker-compose.yml            # 9 services (5 investors + orchestrator + mcp + postgres + frontend)
-├── scripts/                      # scan_internals.sh, a2a_raw_client.py
+├── scripts/                      # a2a_raw_client.py
 └── docs/architecture.md          # Deeper diagrams + sequence flows
 ```
 
@@ -349,7 +348,7 @@ The product is feature-complete for v1 OSS. Documented gaps:
   regex; the model-based upgrades land in Phase 5b without changing
   the API surface.
 - **Persona-distinctness regression eval** — the personas are sharp
-  today; an automated nightly eval (per spec §6.6) would catch drift
+  today; an automated nightly eval would catch drift
   as personas evolve. (Phase 7)
 - **OG image generation** for permalink social cards. (Phase 6b)
 
@@ -361,7 +360,7 @@ None of these are launch blockers. The full demo loop runs.
 
 | Phase | Status |
 |---|---|
-| 0 — Scaffolding, CI, commit checks              | ✅ |
+| 0 — Scaffolding, CI                                 | ✅ |
 | 1 — Vera as a real A2A server                        | ✅ |
 | 2 — MCP tools (4 tools, rate-limited)                | ✅ |
 | 3 — All 5 personas tuned, parallel fan-out           | ✅ |
@@ -375,7 +374,7 @@ None of these are launch blockers. The full demo loop runs.
 | 7 — Persona-distinctness eval                        | deferred |
 | 8 — README + launch                                  | in progress |
 
-76 unit tests, no secrets in repo, commit checks CI clean.
+76 unit tests, no secrets in repo, CI clean.
 
 ---
 
@@ -399,7 +398,7 @@ MIT — see [LICENSE](./LICENSE).
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md). Persona changes (prompts,
 banned-phrase lists, signature phrases) are reviewed against the
-distinctness contract in spec §6.5 — if your changes make any persona
+distinctness contract — if your changes make any persona
 sound more like a generic LLM assistant, the PR will be rejected.
 
 ---

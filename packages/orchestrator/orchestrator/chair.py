@@ -1,7 +1,7 @@
 """The Chair — phase controller and verdict synthesizer.
 
 Lives inside the orchestrator process. Not a participant in the debate
-(per spec §3.4): the Chair never produces an opinion until Phase 4, and
+by design: the Chair never produces an opinion until Phase 4, and
 even then it only synthesises across the others.
 
 Responsibilities:
@@ -98,7 +98,7 @@ async def run_peer_debates(
 ) -> list[dict[str, Any]]:
     """Sequentially run each pair's peer debate via initiate_debate.
 
-    Sequential (not parallel) per the spec: it reduces cognitive
+    Sequential (not parallel) by design: it reduces cognitive
     load for viewers and keeps shared budget tracking trivial.
 
     Returns the list of pair-debate transcripts. A failed pair is

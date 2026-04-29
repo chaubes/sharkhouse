@@ -1,6 +1,6 @@
 {
   "version": "2026-01",
-  "_notes": "Static, curated comparables snapshot for comparables_lookup. Public-knowledge data only. NOT live Crunchbase data; tradeoff documented per spec §5.1. Sectors use loose keyword matching.",
+  "_notes": "Static, curated comparables snapshot for comparables_lookup. Public-knowledge data only. NOT live Crunchbase data. Sectors use loose keyword matching.",
   "companies": [
     { "name": "Datadog", "sector": "observability", "stage": "public", "founded": 2010, "outcome": "IPO 2019", "valuation_peak_usd": 50000000000, "key_lesson": "Survived in a crowded category by owning APM + logs + infra in one product." },
     { "name": "New Relic", "sector": "observability", "stage": "public", "founded": 2008, "outcome": "Taken private 2023", "valuation_peak_usd": 5000000000, "key_lesson": "First mover, lost to Datadog on product breadth." },

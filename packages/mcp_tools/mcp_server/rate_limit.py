@@ -1,9 +1,9 @@
 """Server-side rate limiting per (debate_id, investor_id, tool_name).
 
-Enforced inside the MCP server, never via prompts (spec §5.2). Limits live
+Enforced inside the MCP server, never via prompts. Limits live
 in env vars sourced from sharkhouse_core.settings.
 
-Hard ceilings per spec §5:
+Hard ceilings:
 - web_search           : 2 calls per investor per debate
 - unit_economics_check : 3 calls per investor per debate
 - tam_sanity_check     : 2 calls per investor per debate
@@ -20,7 +20,7 @@ from threading import RLock
 
 logger = logging.getLogger(__name__)
 
-# Per spec §5 — fixed ceilings, NOT env-overridable except via the
+# Fixed ceilings, NOT env-overridable except via the
 # debate-wide max_tool_calls_per_investor cap which is a separate ceiling.
 TOOL_LIMITS: dict[str, int] = {
     "web_search": 2,

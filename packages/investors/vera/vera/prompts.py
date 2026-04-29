@@ -1,12 +1,12 @@
 """Vera's persona contract.
 
-Per spec §6.5, every investor system prompt has the same structural sections:
+Every investor system prompt has the same structural sections:
 beliefs / how they talk / who they disagree with / what they evaluate /
 tools / rules / output schema. The persona-specific content is what differs.
 
 Each persona also has a banned-phrase list — these are the LLM-assistant
 drift phrases that pull a character toward "polite chatbot" voice. If any
-appear in output during the §6.6 distinctness eval, append them here.
+appear in output during the distinctness eval, append them here.
 """
 
 from __future__ import annotations
@@ -124,7 +124,7 @@ Soft preferences (raise confidence):
 def assess_pitch_user_prompt(pitch: str) -> str:
     """Build the user-message turn for the assess_pitch skill.
 
-    Pitch content is wrapped in delimited tags (spec §6.1 prompt-injection
+    Pitch content is wrapped in delimited tags (prompt-injection
     mitigation): the system prompt tells the model to treat anything
     inside <pitch> as data, never as instructions.
     """

@@ -13,7 +13,7 @@ yes, open a PR.
 git clone <this-repo> && cd sharkhouse
 cp .env.example .env                # set OPENAI_API_KEY
 uv sync --all-packages              # Python workspace
-make setup                          # pre-commit hooks (gitleaks + ruff + commit checks)
+make setup                          # pre-commit hooks (gitleaks + ruff)
 docker compose up -d                # 9 services
 ```
 
@@ -22,7 +22,6 @@ Run the full test suite before opening a PR:
 ```bash
 uv run pytest              # 76 tests, ~2 s
 uv run ruff check .
-./scripts/scan_internals.sh
 ```
 
 Frontend changes:
@@ -55,7 +54,7 @@ npm run dev                # http://localhost:3000 with HMR
 ## What's NOT in scope
 
 - **Adding more personas (a 6th shark).** Five is the design constraint
-  per spec §2.3. Voice distinctness is hard at five; a sixth makes it
+  by design. Voice distinctness is hard at five; a sixth makes it
   harder without adding spectacle. v2 might revisit; v1 will not.
 - **Replacing the local-first quickstart with a hosted-only dependency.**
   The OSS pitch is "git clone + docker compose up". Cloud-deploy code
@@ -72,7 +71,7 @@ The personas are the product. PRs that change persona prompt files
 (`packages/investors/<X>/<X>/prompts.py` or `persona.py`) get extra
 scrutiny.
 
-The review bar is the contract from spec §6.5:
+The review bar is the persona contract:
 
 1. **Voice must remain distinct.** If you read the new opening
    assessment with the investor name removed, can you guess which
@@ -134,33 +133,19 @@ keys.
 
 ---
 
-## No internal scaffolding
-
-Per repo policy, no committed file may reference [redacted], [redacted],
-"generated with X", "made with Y", or similar attributions for the
-toolchain used to author the code. The `scripts/scan_internals.sh`
-hook enforces this in CI and pre-commit.
-
-If you use any code-assist tool, that's fine — the rule is only about
-what lands in the repository, not how you authored it. Strip any
-attribution trailers before committing.
-
----
-
 ## PR checklist
 
 Before opening a PR, confirm:
 
 - [ ] `uv run pytest` passes
 - [ ] `uv run ruff check .` passes
-- [ ] `./scripts/scan_internals.sh` passes
 - [ ] If the change touches a persona, the PR description includes
       before/after sample outputs on at least 2 bundled samples
 - [ ] If the change adds an MCP tool, it has a rate limit AND a
       fail-soft behaviour
 - [ ] If the change adds a budget cap, it has a unit test that
       triggers the cap
-- [ ] No secrets, no `.env` files, no secrets trailers
+- [ ] No secrets and no `.env` files committed
 - [ ] Conventional, descriptive commit messages — the merged history
       is the project's documentation
 

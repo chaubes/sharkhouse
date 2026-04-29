@@ -1,10 +1,9 @@
 """Investor-side helper for posting debate_event notifications back to
 the orchestrator's webhook.
 
-Per spec §4.5, every peer-debate A2A call emits a debate_event after
-completion so the Chair can fan it out via SSE. The post is best-effort:
-failures are logged but never crash the investor (spec §3.4 graceful
-degradation).
+Every peer-debate A2A call emits a debate_event after completion so the
+Chair can fan it out via SSE. The post is best-effort: failures are
+logged but never crash the investor (graceful degradation).
 """
 
 from __future__ import annotations

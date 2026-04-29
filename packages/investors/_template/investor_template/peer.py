@@ -10,8 +10,8 @@ Two responsibilities:
    shared ``sharkhouse_core.a2a_client.call_investor_skill`` so investor
    code stays narrow.
 
-Per spec §4.4 this is "real" discovery: each investor pulls peer cards
-from the published well-known URL on boot, not from a hardcoded URL list.
+This is "real" discovery: each investor pulls peer cards from the
+published well-known URL on boot, not from a hardcoded URL list.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ async def discover_peers(my_investor_id: InvestorIdName, *, timeout: float = 10.
     Idempotent — repeat calls return the cached set without refetching
     until ``reset_peers()`` is invoked. Failures during discovery are
     logged but do NOT raise; the affected peer is simply omitted from
-    the cache (graceful degradation per spec §3.4).
+    the cache (graceful degradation).
     """
     async with _DISCOVERY_LOCK:
         if _PEER_CARDS:

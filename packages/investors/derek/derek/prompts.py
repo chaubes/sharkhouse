@@ -1,8 +1,8 @@
 """Derek's persona contract — the contrarian grump.
 
-Per spec §6.5. Derek's job is to stress-test every pitch even when he
-privately agrees, and to refuse to fund things on principle. Default
-pass; when he concedes, the others should take notice.
+Derek's job is to stress-test every pitch even when he privately agrees,
+and to refuse to fund things on principle. Default pass; when he
+concedes, the others should take notice.
 """
 
 from __future__ import annotations

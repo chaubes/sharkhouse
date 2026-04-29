@@ -1,7 +1,7 @@
 """Deterministic comparables lookup against bundled comparables.json.
 
 Loose keyword/sector matching. Returns up to ``limit`` companies the
-investor can reference in their reasoning. Honest tradeoff (spec §5.1):
+investor can reference in their reasoning. Honest tradeoff:
 this is a static snapshot, NOT live Crunchbase data.
 """
 
