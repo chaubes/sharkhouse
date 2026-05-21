@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import nullcontext
 from typing import Any
 
 from a2a.helpers import (
@@ -31,6 +32,7 @@ from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 from a2a.server.tasks import TaskUpdater
 from a2a.types import Role
+from langsmith.run_helpers import tracing_context
 from sharkhouse_core.budgets import BudgetExceeded, BudgetLimits, DebateBudget
 from sharkhouse_core.events import post_debate_event
 from sharkhouse_core.llm import StructuredLLM, StructuredOutputError
@@ -115,20 +117,36 @@ class InvestorExecutor(AgentExecutor):
         debate_id = str(envelope.get("debate_id") or _context_id_fallback(envelope))
         budget = self._budget_for(debate_id)
 
+        # Pull the LangSmith distributed-tracing headers the orchestrator
+        # injected into the envelope. Wrapping the entire skill dispatch
+        # in tracing_context(parent=headers) makes every LangSmith run
+        # produced downstream — wrap_openai, ChatOpenAI, LiteLLM
+        # langsmith callback — link up as a child of the orchestrator's
+        # phase/pair parent run, so the full debate tree renders the
+        # way the blog promises rather than as disconnected siblings.
+        raw_headers = envelope.pop("_trace_headers", None)
+        trace_headers = (
+            raw_headers if isinstance(raw_headers, dict) and raw_headers else None
+        )
+        trace_ctx = (
+            tracing_context(parent=trace_headers) if trace_headers else nullcontext()
+        )
+
         try:
-            if skill == SKILL_ASSESS:
-                artifact = await self._handle_assess(envelope, budget, debate_id)
-            elif skill == SKILL_CHALLENGE:
-                artifact = await self._handle_challenge(envelope, budget, debate_id)
-            elif skill == SKILL_RESPOND:
-                artifact = await self._handle_respond(envelope, budget, debate_id)
-            elif skill == SKILL_CLOSING:
-                artifact = await self._handle_closing(envelope, budget, debate_id)
-            elif skill == SKILL_INITIATE:
-                artifact = await self._handle_initiate(envelope, budget, debate_id)
-            else:
-                await updater.failed(message=_fail_msg(f"unknown skill: {skill!r}"))
-                return
+            with trace_ctx:
+                if skill == SKILL_ASSESS:
+                    artifact = await self._handle_assess(envelope, budget, debate_id)
+                elif skill == SKILL_CHALLENGE:
+                    artifact = await self._handle_challenge(envelope, budget, debate_id)
+                elif skill == SKILL_RESPOND:
+                    artifact = await self._handle_respond(envelope, budget, debate_id)
+                elif skill == SKILL_CLOSING:
+                    artifact = await self._handle_closing(envelope, budget, debate_id)
+                elif skill == SKILL_INITIATE:
+                    artifact = await self._handle_initiate(envelope, budget, debate_id)
+                else:
+                    await updater.failed(message=_fail_msg(f"unknown skill: {skill!r}"))
+                    return
         except BudgetExceeded as exc:
             logger.warning("budget exceeded investor=%s kind=%s", self.persona.investor_id, exc.kind)
             await updater.failed(message=_fail_msg(f"budget_exceeded:{exc.kind}"))
@@ -379,6 +397,8 @@ class InvestorExecutor(AgentExecutor):
         # groups the whole debate under metadata.thread_id, and the OpenAI
         # dashboard Logs view stays filterable by debate_id / investor_id
         # / phase. ``phase`` is derived from the response schema name.
+        # ``run_name`` replaces the default "ChatOpenAI" trace label with
+        # something readable like "vera-opening" or "derek-peer_response".
         phase = _PHASE_FROM_SCHEMA.get(schema.__name__, "unknown")
         trace_meta = {
             "debate_id": debate_id,
@@ -386,6 +406,7 @@ class InvestorExecutor(AgentExecutor):
             "phase": phase,
             "framework": "openai-direct",
         }
+        run_name = f"{investor_id}-{phase}"
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": self.persona.system_prompt},
             {"role": "user", "content": user_prompt},
@@ -401,6 +422,7 @@ class InvestorExecutor(AgentExecutor):
                         budget=budget,
                         thread_id=debate_id,
                         metadata=trace_meta,
+                        run_name=run_name,
                     )
 
                 tool_names = [t["function"]["name"] for t in tool_defs]
@@ -442,6 +464,7 @@ class InvestorExecutor(AgentExecutor):
                     tool_executor=tool_executor,
                     thread_id=debate_id,
                     metadata=trace_meta,
+                    run_name=run_name,
                 )
         except Exception as exc:
             logger.warning(
@@ -454,6 +477,7 @@ class InvestorExecutor(AgentExecutor):
                 budget=budget,
                 thread_id=debate_id,
                 metadata=trace_meta,
+                run_name=run_name,
             )
 
     # ----- helpers -----

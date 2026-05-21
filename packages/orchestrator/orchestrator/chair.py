@@ -284,6 +284,7 @@ async def synthesize_verdict(
             "phase": "verdict_synthesis",
             "framework": "openai-direct",
         },
+        run_name="chair-verdict-synthesis",
     )
 
     return Verdict(

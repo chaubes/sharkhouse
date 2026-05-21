@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from typing import Any, TypeVar
 
 from openai import AsyncOpenAI
@@ -109,6 +110,7 @@ class StructuredLLM:
         max_parse_retries: int = 2,
         thread_id: str | None = None,
         metadata: dict[str, str] | None = None,
+        run_name: str | None = None,
     ) -> T:
         """Call the model and parse the response into ``schema``.
 
@@ -131,18 +133,24 @@ class StructuredLLM:
         attempt = 0
         last_error = ""
         retry_messages = list(messages)
-        extra_kwargs = self._build_trace_kwargs(thread_id, metadata)
+        extra_kwargs = self._build_trace_kwargs(thread_id, metadata, run_name)
+        # wrap_openai hardcodes the run name to "ChatOpenAI"; wrapping the
+        # call in our own named trace() promotes a descriptive parent
+        # (e.g. "vera-opening") so the LangSmith UI surfaces the
+        # investor + phase at the leaf instead of generic "ChatOpenAI".
+        named_ctx = self._named_trace_ctx(run_name, metadata or {})
 
         while attempt <= max_parse_retries:
             try:
-                response = await self._client.chat.completions.create(
-                    model=self._model,
-                    messages=retry_messages,
-                    temperature=self._temperature,
-                    max_tokens=cap,
-                    response_format={"type": "json_object"},
-                    **extra_kwargs,
-                )
+                with named_ctx():
+                    response = await self._client.chat.completions.create(
+                        model=self._model,
+                        messages=retry_messages,
+                        temperature=self._temperature,
+                        max_tokens=cap,
+                        response_format={"type": "json_object"},
+                        **extra_kwargs,
+                    )
             except Exception as exc:
                 logger.exception("openai call failed model=%s attempt=%d", self._model, attempt)
                 last_error = f"api_error: {exc}"
@@ -212,6 +220,7 @@ class StructuredLLM:
         max_tokens: int | None = None,
         thread_id: str | None = None,
         metadata: dict[str, str] | None = None,
+        run_name: str | None = None,
     ) -> T:
         """Run a tool-calling loop, then force a structured final answer.
 
@@ -230,20 +239,22 @@ class StructuredLLM:
         """
         cap = max_tokens or self._settings.max_output_tokens_per_call
         conversation: list[ChatCompletionMessageParam] = list(messages)
-        trace_kwargs = self._build_trace_kwargs(thread_id, metadata)
+        trace_kwargs = self._build_trace_kwargs(thread_id, metadata, run_name)
+        named_ctx = self._named_trace_ctx(run_name, metadata or {})
 
         for round_idx in range(max_tool_rounds):
             budget.check_and_consume_output_tokens(cap)
             try:
-                response = await self._client.chat.completions.create(  # type: ignore[call-overload]
-                    model=self._model,
-                    messages=conversation,
-                    temperature=self._temperature,
-                    max_tokens=cap,
-                    tools=tools,
-                    tool_choice="auto",
-                    **trace_kwargs,
-                )
+                with named_ctx():
+                    response = await self._client.chat.completions.create(  # type: ignore[call-overload]
+                        model=self._model,
+                        messages=conversation,
+                        temperature=self._temperature,
+                        max_tokens=cap,
+                        tools=tools,
+                        tool_choice="auto",
+                        **trace_kwargs,
+                    )
             except Exception as exc:
                 logger.exception(
                     "openai tool-calling round failed round=%d", round_idx
@@ -321,12 +332,39 @@ class StructuredLLM:
             max_tokens=cap,
             thread_id=thread_id,
             metadata=metadata,
+            run_name=run_name,
         )
+
+    def _named_trace_ctx(
+        self,
+        run_name: str | None,
+        metadata: dict[str, str],
+    ) -> Callable[[], Any]:
+        """Return a zero-arg factory that produces a langsmith.trace()
+        context manager when tracing is enabled and a run_name is given,
+        or a no-op nullcontext otherwise. Wrapping the OpenAI call in
+        ``with trace(name=run_name):`` creates a descriptive parent run
+        in LangSmith (e.g. "vera-opening") with the underlying
+        ``wrap_openai``-generated "ChatOpenAI" run nested beneath it.
+        Each retry inside the loop calls the factory afresh so it gets
+        its own trace span."""
+        if not (run_name and self._tracing_enabled):
+            return lambda: nullcontext()
+        try:
+            from langsmith.run_helpers import trace as ls_trace
+        except Exception:  # noqa: BLE001
+            return lambda: nullcontext()
+
+        def factory() -> Any:
+            return ls_trace(name=run_name, run_type="llm", metadata=dict(metadata))
+
+        return factory
 
     def _build_trace_kwargs(
         self,
         thread_id: str | None,
         metadata: dict[str, str] | None,
+        run_name: str | None = None,
     ) -> dict[str, Any]:
         """Build the OpenAI ``metadata`` + ``store`` kwargs (plus a
         LangSmith-side ``langsmith_extra`` when this client is wrapped)
@@ -356,7 +394,13 @@ class StructuredLLM:
             return {}
         kwargs: dict[str, Any] = {"metadata": trace_meta, "store": True}
         if self._tracing_enabled:
-            kwargs["langsmith_extra"] = {"metadata": trace_meta}
+            ls_extra: dict[str, Any] = {"metadata": trace_meta}
+            if run_name:
+                # Overrides the default "ChatOpenAI" run name in the
+                # LangSmith UI so each call shows e.g. "vera-opening"
+                # or "chair-verdict-synthesis".
+                ls_extra["run_name"] = run_name
+            kwargs["langsmith_extra"] = ls_extra
         return kwargs
 
 
