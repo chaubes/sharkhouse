@@ -9,8 +9,8 @@ Hard ceilings:
 - tam_sanity_check     : 2 calls per investor per debate
 - comparables_lookup   : 2 calls per investor per debate
 
-In v1 storage is in-memory in the MCP server process. Phase 5 swaps for
-Redis if we ever scale past one MCP server replica.
+In v1 storage is in-memory in the MCP server process. A Redis-backed
+store would be needed to scale past one MCP server replica.
 """
 
 from __future__ import annotations
@@ -65,8 +65,8 @@ class _RateLimiter:
             self._counts[key] = attempted
 
     def reset_debate(self, debate_id: str) -> None:
-        """Phase 3+ orchestrator can call this when a debate completes to free
-        memory. v1 in-memory storage trims on its own when the process restarts."""
+        """Called by the orchestrator when a debate completes to free
+        memory. In-memory storage trims on its own when the process restarts."""
         with self._lock:
             for key in [k for k in self._counts if k[0] == debate_id]:
                 del self._counts[key]

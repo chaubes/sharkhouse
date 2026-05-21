@@ -1,8 +1,8 @@
 """Placeholder Persona builder for investors not yet hand-tuned.
 
-Used by Hiro / Mira / Derek / Priya in the v1 boot path so the compose
-stack comes up fully healthy before Phase 3 replaces these with their
-real archetype-tuned prompt files.
+Used by any investor whose archetype-tuned prompt files are not yet
+in place, so the compose stack can come up fully healthy with a
+documented fallback persona.
 
 Each placeholder:
 - Loads the persona.py / prompts.py / agent_card.json files in the
@@ -79,8 +79,8 @@ Reply with ONLY the JSON object.
 
 def build_placeholder_persona(investor_id: InvestorIdName) -> Persona:
     """Construct a Persona that boots and responds, but is explicitly marked
-    as 'not yet hand-tuned' in its outputs. Phase 3 swaps this for the real
-    archetype contract."""
+    as 'not yet hand-tuned' in its outputs. Replace with a real
+    archetype-tuned prompt file when ready."""
     archetype = ARCHETYPES[investor_id]
     system_prompt = f"""\
 You are {archetype['name']}, a FICTIONAL investor persona used in a

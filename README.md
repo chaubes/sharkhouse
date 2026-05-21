@@ -333,46 +333,48 @@ budget overrides.
 
 ---
 
-## What's not yet here
+## Roadmap — deferred work
 
-The product is feature-complete for v1 OSS. Documented gaps:
+The product is feature-complete for v1. The items below are intentionally
+deferred and make obvious contribution targets:
 
-- **Postgres persistence** — debates currently live in process memory.
-  A `docker compose down` wipes them. Schema is defined; swapping the
-  in-memory store for the database is a one-file change. (Phase 5b)
-- **SSE live streaming** — the frontend currently waits for the full
-  debate response (~60–90 s) before rendering. The orchestrator could
-  emit phase boundaries via SSE as they complete. The data contract
-  for this already exists (`debate_event` webhook). (Phase 6b)
-- **Presidio + Prompt-Guard-2** — current guardrails use lightweight
-  regex; the model-based upgrades land in Phase 5b without changing
-  the API surface.
+- **Presidio + Prompt-Guard-2** — current input guardrails use lightweight
+  regex heuristics + the OpenAI moderation API. Adding Microsoft Presidio
+  for PII detection and Prompt-Guard-2 for prompt-injection classification
+  would harden the pipeline without changing the API surface.
+- **Redis SSE fan-out** — live streaming is in-process today (one
+  orchestrator replica is fine for the demo). A Redis-backed pub/sub
+  transport would allow horizontal scaling of the orchestrator without
+  changing call sites.
 - **Persona-distinctness regression eval** — the personas are sharp
-  today; an automated nightly eval would catch drift
-  as personas evolve. (Phase 7)
-- **OG image generation** for permalink social cards. (Phase 6b)
+  today, but they drift quietly when prompts get edited. An automated
+  nightly eval that flags voice collisions across the five sharks would
+  catch drift before it ships.
+- **OG image generation** for permalink social cards — debate permalinks
+  exist (Postgres-backed), but the social card preview is the default
+  Open Graph image. Generating a per-debate card with the verdict and
+  shark portraits would make share-outs more compelling.
 
-None of these are launch blockers. The full demo loop runs.
+None of these are launch blockers. The full demo loop runs end-to-end.
 
 ---
 
 ## Project status
 
-| Phase | Status |
+| Capability | Status |
 |---|---|
-| 0 — Scaffolding, CI                                 | ✅ |
-| 1 — Vera as a real A2A server                        | ✅ |
-| 2 — MCP tools (4 tools, rate-limited)                | ✅ |
-| 3 — All 5 personas tuned, parallel fan-out           | ✅ |
-| 4 — Peer-to-peer A2A + Chair verdict                 | ✅ |
-| 5 — Input guardrails + LangSmith                     | ✅ |
-| 5b — Postgres persistence (permalinks across restart) | ✅ |
-| 6 — Next.js frontend                                 | ✅ |
-| 6b — SSE live streaming                              | ✅ |
-| Multi-framework — LangGraph (Hiro) + Google ADK (Derek) | ✅ |
-| 5c — Presidio / Prompt-Guard-2 / Redis SSE fan-out   | deferred |
-| 7 — Persona-distinctness eval                        | deferred |
-| 8 — README + launch                                  | in progress |
+| Five investor personas with distinct voice contracts        | shipped |
+| Peer-to-peer A2A protocol (cross-framework)                 | shipped |
+| MCP tool grounding (4 tools, rate-limited, fail-soft)        | shipped |
+| LangGraph + Google ADK + OpenAI SDK interop                  | shipped |
+| Postgres-backed permalinks (survive restart)                 | shipped |
+| Live SSE streaming of debate events                          | shipped |
+| Input guardrails (size, PII, prompt-injection, moderation)   | shipped |
+| LangSmith trace propagation                                  | shipped |
+| Next.js frontend with typewriter reveal                      | shipped |
+| Presidio / Prompt-Guard-2 / Redis SSE fan-out                | deferred |
+| Persona-distinctness regression eval                         | deferred |
+| OG image generation for permalinks                           | deferred |
 
 76 unit tests, no secrets in repo, CI clean.
 

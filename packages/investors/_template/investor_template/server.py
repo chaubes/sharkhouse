@@ -1,6 +1,6 @@
 """Build an A2A-compliant FastAPI app for an investor persona.
 
-Replaces the Phase 0 stub. The app exposes:
+The app exposes:
 
 - ``GET  /health``  — liveness probe (used by docker-compose)
 - ``GET  /.well-known/agent-card.json`` — A2A agent card discovery

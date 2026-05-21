@@ -214,8 +214,8 @@ async def receive_debate_event(
 ) -> dict[str, str]:
     """Investors POST debate_event notifications here during peer turns.
 
-    Bearer auth via A2A_BEARER_TOKEN. Records the event into the in-memory
-    debate record. Phase 5 will fan these out via SSE to a connected UI.
+    Bearer auth via A2A_BEARER_TOKEN. Records the event into the
+    debate record and fans it out to SSE subscribers.
     """
     settings = get_settings()
     expected = f"Bearer {settings.a2a_bearer_token.get_secret_value()}"

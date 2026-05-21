@@ -82,8 +82,8 @@ async def web_search(*, query: str, max_results: int = 3) -> WebSearchReport:
             return _disabled(query, f"tavily error: {exc.__class__.__name__}")
 
     if provider == "brave":
-        # Phase 2 stub: Brave backend can be added when needed; not blocker for
-        # the v1 OSS quickstart since users can stay on Tavily or disabled.
+        # Brave backend is stubbed out; users can stay on Tavily or
+        # leave web_search disabled. Wire the real Brave client here if needed.
         return _disabled(query, "brave backend not yet implemented")
 
     return _disabled(query, f"unknown provider {provider!r}")

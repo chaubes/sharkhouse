@@ -10,8 +10,8 @@ within a debate. Closing: after ``debate_complete`` or ``debate_failed``
 is published, the queue is marked terminal and subscribers receive
 a ``sentinel`` so they can close cleanly.
 
-v1 is in-process only. Phase 5b (Redis) swaps the underlying transport
-without changing call sites.
+v1 is in-process only. A Redis-backed transport could be swapped in
+later without changing call sites.
 """
 
 from __future__ import annotations

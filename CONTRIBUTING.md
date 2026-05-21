@@ -43,10 +43,11 @@ npm run dev                # http://localhost:3000 with HMR
   research surface (real Crunchbase API integration, sector-specific
   benchmarks, etc.). Must be deterministic OR rate-limited and
   fail-soft.
-- **Phase 5b/6b/7 work** — persistence, streaming, OG image generation,
-  automated persona-distinctness eval. See [the README's "What's not
-  yet here"](./README.md#whats-not-yet-here) section for the deferred
-  list.
+- **Deferred-roadmap work** — Presidio + Prompt-Guard-2 input
+  guardrails, Redis SSE fan-out, OG image generation for permalinks,
+  automated persona-distinctness eval. See
+  [the README's "Roadmap — deferred work"](./README.md#roadmap--deferred-work)
+  section.
 - **Bug fixes, test coverage, docs.**
 - **Architecture clarifications** — sequence diagrams, deeper
   walkthroughs, "why this trade-off" notes.
@@ -93,8 +94,8 @@ The review bar is the persona contract:
    `samples/saas_with_numbers.txt`). The reviewer reads them with
    names removed.
 
-The future automated persona-distinctness eval (Phase 7) will catch
-some of this, but human review is still the gate.
+The deferred automated persona-distinctness eval will catch some of
+this, but human review is still the gate.
 
 ---
 

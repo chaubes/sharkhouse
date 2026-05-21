@@ -4,18 +4,15 @@ All notable changes to sharkhouse are documented here. Versions follow
 the development phase numbers; not strict semver yet (we'll
 switch to semver at v1.0.0 when the public launch lands).
 
-## [0.6.0] — Phase 8 in progress
+## [Unreleased]
 
 ### Added
-- README.md as the portfolio centerpiece — quickstart, architecture,
+- README.md as the project entry point — quickstart, architecture,
   "How A2A actually works here" section, persona table, MCP tools,
-  hard-budget table, project status.
+  hard-budget table, deferred-work roadmap.
 - LICENSE (MIT).
 - CONTRIBUTING.md including the persona-change review bar.
 - This CHANGELOG.
-
-### Changed
-- (nothing yet — Phase 8 is documentation-only)
 
 ---
 
