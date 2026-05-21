@@ -110,7 +110,7 @@ async def call_investor_skill(
             await http.aclose()
 
 
-def factory_create(config: ClientConfig, card: object) -> object:
+def factory_create(config: ClientConfig, card: object) -> Any:
     """Indirection point for the SDK's client factory — kept callable so
     tests can monkey-patch a fake."""
     factory = ClientFactory(config)
@@ -138,7 +138,7 @@ def _state_name(state: object) -> str:
     try:
         from a2a.types.a2a_pb2 import TaskState
 
-        return TaskState.Name(state)  # type: ignore[arg-type, no-any-return]
+        return TaskState.Name(state)  # type: ignore[no-any-return]
     except Exception:  # pragma: no cover — fallback for stub environments
         return str(state)
 

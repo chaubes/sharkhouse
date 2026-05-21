@@ -219,7 +219,7 @@ class StructuredLLM:
         for round_idx in range(max_tool_rounds):
             budget.check_and_consume_output_tokens(cap)
             try:
-                response = await self._client.chat.completions.create(
+                response = await self._client.chat.completions.create(  # type: ignore[call-overload]
                     model=self._model,
                     messages=conversation,
                     temperature=self._temperature,

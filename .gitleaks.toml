@@ -1,0 +1,17 @@
+title = "Sharkhouse gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented placeholder values in .env.example and test fixtures are not real secrets."
+regexes = [
+  '''REPLACE_ME''',
+  '''replace-with-random''',
+  '''sk-test-fake''',
+  '''sk-test-''',
+]
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)tests/''',
+]

@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 from contextlib import AsyncExitStack
+from types import TracebackType
 from typing import Any
 
 from mcp import ClientSession
@@ -59,7 +60,12 @@ class MCPToolset:
             await self._stack.__aexit__(None, None, None)
             raise
 
-    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         if self._stack is not None:
             await self._stack.__aexit__(exc_type, exc, tb)
             self._stack = None
@@ -106,7 +112,7 @@ class MCPToolset:
 
         # FastMCP returns content + structuredContent. Prefer structured.
         if getattr(result, "structuredContent", None):
-            return dict(result.structuredContent)
+            return dict(result.structuredContent or {})
         # fallback: text content -> try JSON-parse
         for block in getattr(result, "content", []) or []:
             text = getattr(block, "text", None)
