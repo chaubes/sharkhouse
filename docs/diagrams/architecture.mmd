@@ -1,0 +1,60 @@
+%% Sharkhouse — system architecture
+%% Rendered to docs/images/architecture.png via scripts/render_diagrams.sh
+flowchart TB
+    User([User browser]):::actor
+
+    subgraph stack["sharkhouse — docker compose (9 services)"]
+        FE["Next.js Frontend<br/>:3000"]:::ui
+        Orch["Orchestrator + Chair<br/>FastAPI :8000"]:::core
+
+        subgraph investors["5 Investor agents — A2A protocol"]
+            Vera["Vera<br/>OpenAI SDK"]:::a
+            Mira["Mira<br/>OpenAI SDK"]:::a
+            Priya["Priya<br/>OpenAI SDK"]:::a
+            Hiro["Hiro<br/>LangGraph"]:::b
+            Derek["Derek<br/>Google ADK"]:::c
+        end
+
+        MCP["MCP Server<br/>4 grounding tools<br/>(TAM · unit-econ ·<br/>comparables · web search)"]:::tool
+        DB[("Postgres<br/>permalinks +<br/>SSE replay")]:::data
+    end
+
+    OpenAI(["OpenAI API"]):::ext
+    LS(["LangSmith"]):::ext
+
+    User -- pitch --> FE
+    FE -- "REST + SSE" --> Orch
+    Orch <-- "A2A JSON-RPC" --> Vera
+    Orch <-- A2A --> Mira
+    Orch <-- A2A --> Priya
+    Orch <-- A2A --> Hiro
+    Orch <-- A2A --> Derek
+
+    Vera --> MCP
+    Mira --> MCP
+    Priya --> MCP
+    Hiro --> MCP
+    Derek --> MCP
+
+    Vera --> OpenAI
+    Mira --> OpenAI
+    Priya --> OpenAI
+    Hiro --> OpenAI
+    Derek --> OpenAI
+    Orch --> OpenAI
+
+    Orch <--> DB
+    Orch -. traces .-> LS
+    Vera -. traces .-> LS
+    Hiro -. traces .-> LS
+    Derek -. traces .-> LS
+
+    classDef actor fill:#fff8dc,stroke:#b8860b,stroke-width:2px,color:#000
+    classDef ui fill:#dceeff,stroke:#1e6bbf,stroke-width:2px,color:#000
+    classDef core fill:#ffe2cc,stroke:#cc6600,stroke-width:2px,color:#000
+    classDef a fill:#e6f7e6,stroke:#2e7d32,stroke-width:2px,color:#000
+    classDef b fill:#e0f0ff,stroke:#1e6bbf,stroke-width:2px,color:#000
+    classDef c fill:#ffe6f0,stroke:#c2185b,stroke-width:2px,color:#000
+    classDef tool fill:#f3e5f5,stroke:#6a1b9a,stroke-width:2px,color:#000
+    classDef data fill:#e1f5fe,stroke:#0277bd,stroke-width:2px,color:#000
+    classDef ext fill:#f5f5f5,stroke:#444,stroke-width:1.5px,stroke-dasharray:5 3,color:#000

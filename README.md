@@ -20,6 +20,20 @@ and ends with a colour-coded verdict you can permalink.
 
 ---
 
+## Architecture at a glance
+
+![Sharkhouse architecture](./docs/images/architecture.png)
+
+Nine containers in one `docker compose` stack. The Chair (orchestrator)
+talks to five investor agents over the **A2A protocol**; each investor
+calls the shared **MCP server** for grounded data and OpenAI for
+inference. Hiro runs on **LangGraph**, Derek on **Google ADK**, the
+remaining three on the **OpenAI SDK** directly — same wire protocol on
+the outside. Postgres backs permalinks + SSE replay; LangSmith captures
+a unified per-debate trace tree.
+
+---
+
 ## What it is
 
 The five "sharks" are fictional investor archetypes built for a
@@ -103,6 +117,11 @@ framework breakdown and sequence diagrams.
 Total: ~19 LLM calls per debate, ~60–90 s wall clock, ~$0.03–0.05 on
 `gpt-4o-mini`. Hard caps enforced at the orchestrator layer — see
 [Hard budgets](#hard-budgets).
+
+![Four-phase debate sequence](./docs/images/sequence.png)
+
+The diagram sources live in [`docs/diagrams/`](./docs/diagrams/);
+re-render with `./scripts/render_diagrams.sh` after editing.
 
 ---
 

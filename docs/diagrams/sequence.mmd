@@ -1,0 +1,54 @@
+%% Sharkhouse — four-phase debate sequence
+%% Rendered to docs/images/sequence.png via scripts/render_diagrams.sh
+sequenceDiagram
+    autonumber
+    actor User
+    participant FE as Frontend
+    participant Chair as Orchestrator<br/>(Chair)
+    participant Inv as 5 Investor<br/>agents
+    participant MCP as MCP tools
+    participant LLM as OpenAI
+
+    User->>FE: Submit pitch
+    FE->>Chair: POST /api/pitches
+    Chair-->>FE: 202 + debate_id + SSE stream URL
+
+    rect rgb(220, 235, 255)
+    Note over Chair,LLM: Phase 1 — 5 parallel openings
+    Chair->>Inv: assess_pitch  (A2A fan-out × 5)
+    Inv->>MCP: TAM / unit-econ / comparables / web search
+    MCP-->>Inv: grounded data
+    Inv->>LLM: structured chat.completions
+    LLM-->>Inv: opening assessment
+    Inv-->>Chair: 5 assessments
+    end
+
+    Note over Chair: pick 2 most divergent pairs
+
+    rect rgb(255, 235, 220)
+    Note over Chair,LLM: Phase 2 — peer debates  (sequential pairs)
+    loop For each pair  (initiator × target)
+        Chair->>Inv: initiate_debate  (A2A)
+        Note over Inv: 4 turns:<br/>challenge → respond × 2
+        Inv->>LLM: per-turn call
+        LLM-->>Inv: position
+        Inv-->>Chair: debate_event  (webhook per turn)
+    end
+    end
+
+    rect rgb(230, 250, 230)
+    Note over Chair,LLM: Phase 3 — 5 parallel closings
+    Chair->>Inv: closing_statement  (A2A fan-out × 5)
+    Inv->>LLM: final position + confidence delta
+    LLM-->>Inv: closing
+    Inv-->>Chair: 5 closings
+    end
+
+    rect rgb(245, 230, 255)
+    Note over Chair,LLM: Phase 4 — Chair verdict synthesis
+    Chair->>LLM: synthesize  (no tools, no A2A)
+    LLM-->>Chair: verdict · consensus · notable moments
+    end
+
+    Chair-->>FE: SSE events all the way through
+    FE-->>User: live render → final verdict permalink
