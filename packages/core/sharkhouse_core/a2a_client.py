@@ -57,6 +57,23 @@ async def call_investor_skill(
     base_url = settings.investor_url(investor_id)
     envelope = {**payload, "skill": skill, "debate_id": debate_id}
 
+    # Distributed tracing: if the caller is inside a LangSmith @traceable
+    # block, attach the current run's headers so the investor's executor
+    # can link its trace as a child. The headers look like
+    # {"langsmith-trace": "...", "baggage": "..."}. Skipped when tracing
+    # is disabled or no parent run is active.
+    try:
+        from langsmith.run_helpers import get_current_run_tree
+
+        rt = get_current_run_tree()
+        if rt is not None:
+            headers = rt.to_headers()
+            if headers:
+                envelope["_trace_headers"] = headers
+    except Exception:  # noqa: BLE001
+        # Tracing is best-effort. Never let a tracing failure break A2A.
+        pass
+
     own_client = http_client is None
     http = http_client or httpx.AsyncClient(timeout=timeout)
 

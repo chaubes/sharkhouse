@@ -161,3 +161,90 @@ def test_for_investor_uses_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     llm = StructuredLLM.for_investor()
     assert llm._model == "gpt-4o-mini"
     assert llm._temperature == 0.55
+
+
+@pytest.mark.asyncio
+async def test_thread_id_propagated_as_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    """thread_id + metadata must end up on the OpenAI call so LangSmith
+    can group runs and OpenAI's Logs dashboard can filter by debate."""
+    _settings_stub(monkeypatch)
+    fake = _FakeOpenAI(['{"n": 7}'])
+    llm = StructuredLLM(model="gpt-4o-mini", temperature=0.7, client=fake)  # type: ignore[arg-type]
+    await llm.complete(
+        messages=[{"role": "user", "content": "x"}],
+        schema=_Toy,
+        budget=_budget(),
+        thread_id="debate-abc",
+        metadata={"investor_id": "vera", "phase": "opening"},
+    )
+    kwargs = fake.chat.completions.calls[0]
+    assert kwargs["metadata"] == {
+        "thread_id": "debate-abc",
+        "investor_id": "vera",
+        "phase": "opening",
+    }
+    # store=True is required for the metadata to be queryable in the
+    # OpenAI dashboard Logs view.
+    assert kwargs["store"] is True
+
+
+@pytest.mark.asyncio
+async def test_no_trace_kwargs_when_thread_id_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When the caller doesn't request tracing, the call should look
+    exactly like it did before this feature landed — no metadata, no
+    store. This preserves the budget tests' invariants."""
+    _settings_stub(monkeypatch)
+    fake = _FakeOpenAI(['{"n": 1}'])
+    llm = StructuredLLM(model="gpt-4o-mini", temperature=0.7, client=fake)  # type: ignore[arg-type]
+    await llm.complete(
+        messages=[{"role": "user", "content": "x"}],
+        schema=_Toy,
+        budget=_budget(),
+    )
+    kwargs = fake.chat.completions.calls[0]
+    assert "metadata" not in kwargs
+    assert "store" not in kwargs
+
+
+@pytest.mark.asyncio
+async def test_complete_with_tools_propagates_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every round of the tool-calling loop AND the structured finisher
+    must carry the trace identifiers."""
+    _settings_stub(monkeypatch)
+    # Round 1: no tool_calls in the response → loop breaks immediately
+    # and falls through to the finisher call.
+    fake = _FakeOpenAI(['', '{"n": 3}'])
+
+    # Patch in tool_calls=None on the first response so the loop exits cleanly.
+    async def create_with_tool_calls(**kwargs: object) -> _FakeResp:
+        fake.chat.completions.calls.append(kwargs)
+        body = fake.chat.completions._responses.pop(0)
+        msg = _FakeMsg(content=body)
+        # Stub: signal "no tools called" so the loop exits and the
+        # structured-finisher complete() runs.
+        msg.tool_calls = None  # type: ignore[attr-defined]
+        return _FakeResp(choices=[_FakeChoice(msg)])
+
+    fake.chat.completions.create = create_with_tool_calls  # type: ignore[method-assign]
+
+    llm = StructuredLLM(model="gpt-4o-mini", temperature=0.7, client=fake)  # type: ignore[arg-type]
+    out = await llm.complete_with_tools(
+        messages=[{"role": "user", "content": "x"}],
+        schema=_Toy,
+        budget=_budget(per_debate=5000),
+        tools=[{"type": "function", "function": {"name": "noop", "parameters": {}}}],
+        tool_executor=_unreachable_tool_executor,
+        thread_id="debate-xyz",
+        metadata={"investor_id": "hiro", "phase": "opening"},
+    )
+    assert out.n == 3
+    # First call (tool round) AND the follow-up finisher call must both
+    # carry the metadata.
+    for call in fake.chat.completions.calls:
+        assert call["metadata"]["thread_id"] == "debate-xyz"
+        assert call["metadata"]["investor_id"] == "hiro"
+        assert call["store"] is True
+
+
+async def _unreachable_tool_executor(name: str, args: dict) -> dict:
+    raise AssertionError(f"tool executor should not run for {name}")

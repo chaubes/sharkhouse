@@ -38,6 +38,8 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from langsmith import traceable
+from langsmith.run_helpers import get_current_run_tree
 from pydantic import BaseModel, Field
 from sharkhouse_core.a2a_client import InvestorCallError, call_investor_skill
 from sharkhouse_core.budgets import (
@@ -306,6 +308,170 @@ async def _emit(debate_id: str, event_type: str, **fields: Any) -> None:
             )
 
 
+def _name_run(name: str) -> None:
+    """Update the current LangSmith run's display name. No-op when
+    tracing is disabled or no run is active."""
+    try:
+        rt = get_current_run_tree()
+        if rt is not None:
+            rt.name = name
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@traceable(name="phase-1: 5 parallel openings", run_type="chain")
+async def _traced_phase_1(
+    req: SubmitPitchRequest,
+    debate_id: str,
+    record: dict[str, Any],
+    settings: Any,
+) -> bool:
+    """Returns True if at least one investor produced an opening."""
+    await _emit(debate_id, "phase_started", phase=1, phase_name="openings")
+    for inv in INVESTORS:
+        await _emit(debate_id, "investor_state", investor_id=inv, state="thinking")
+
+    async def _run_one(inv: InvestorIdName) -> tuple[InvestorIdName, dict[str, Any]]:
+        result = await _call_investor_assess(
+            inv, req.pitch, debate_id, settings.per_phase_timeout_seconds,
+        )
+        _, payload = result
+        if isinstance(payload, dict) and payload.get("investor_id") == inv:
+            await _emit(
+                debate_id, "investor_opening_complete",
+                investor_id=inv, assessment=payload,
+            )
+            await _emit(debate_id, "investor_state", investor_id=inv, state="opening_done")
+        else:
+            await _emit(
+                debate_id, "investor_withdrew",
+                investor_id=inv, reason=payload.get("error", "unknown"),
+            )
+            await _emit(debate_id, "investor_state", investor_id=inv, state="withdrew")
+        return result
+
+    results = await asyncio.gather(*(_run_one(inv) for inv in INVESTORS))
+    record["assessments"] = dict(results)
+    produced = sum(
+        1 for v in record["assessments"].values()
+        if isinstance(v, dict) and v.get("investor_id") in INVESTORS
+    )
+    await _emit(debate_id, "phase_complete", phase=1)
+    await _persist_debate(record)
+    return produced > 0
+
+
+@traceable(name="phase-2: peer debate", run_type="chain")
+async def _traced_phase_2(
+    req: SubmitPitchRequest,
+    debate_id: str,
+    record: dict[str, Any],
+    pairs: list,
+    settings: Any,
+) -> None:
+    await _emit(debate_id, "phase_started", phase=2, phase_name="peer_debate")
+    await _emit(debate_id, "peer_pairs_selected", pairs=[list(p) for p in pairs])
+    for idx, (initiator, target) in enumerate(pairs, start=1):
+        await _traced_phase_2_pair(
+            req=req, debate_id=debate_id, record=record,
+            initiator=initiator, target=target,
+            pair_idx=idx, settings=settings,
+        )
+    await _emit(debate_id, "phase_complete", phase=2)
+    await _persist_debate(record)
+
+
+@traceable(name="pair", run_type="chain")
+async def _traced_phase_2_pair(
+    req: SubmitPitchRequest,
+    debate_id: str,
+    record: dict[str, Any],
+    initiator: InvestorIdName,
+    target: InvestorIdName,
+    pair_idx: int,
+    settings: Any,
+) -> None:
+    _name_run(f"pair-{pair_idx} ({initiator} × {target})")
+    await _emit(debate_id, "peer_pair_started", initiator=initiator, target=target)
+    await _emit(debate_id, "investor_state", investor_id=initiator, state="speaking")
+    await _emit(debate_id, "investor_state", investor_id=target, state="speaking")
+
+    pair_result = await run_peer_debates(
+        debate_id=debate_id,
+        pitch=req.pitch,
+        assessments=record["assessments"],
+        pairs=[(initiator, target)],
+        timeout=settings.per_phase_timeout_seconds * 4,
+    )
+    if pair_result and pair_result[0].get("transcript"):
+        for turn in pair_result[0]["transcript"]:
+            record["peer_debate_turns"].append(turn)
+            await _emit(debate_id, "peer_turn_complete", turn=turn)
+    await _emit(debate_id, "peer_pair_complete", initiator=initiator, target=target)
+    await _emit(debate_id, "investor_state", investor_id=initiator, state="peer_done")
+    await _emit(debate_id, "investor_state", investor_id=target, state="peer_done")
+
+
+@traceable(name="phase-3: 5 parallel closings", run_type="chain")
+async def _traced_phase_3(
+    req: SubmitPitchRequest,
+    debate_id: str,
+    record: dict[str, Any],
+    settings: Any,
+) -> None:
+    await _emit(debate_id, "phase_started", phase=3, phase_name="closings")
+    for inv in INVESTORS:
+        if isinstance(record["assessments"].get(inv), dict) \
+           and record["assessments"][inv].get("investor_id") == inv:
+            await _emit(debate_id, "investor_state", investor_id=inv, state="closing")
+
+    closings_map = await run_closing_statements(
+        debate_id=debate_id,
+        pitch=req.pitch,
+        assessments=record["assessments"],
+        peer_debate_turns=record["peer_debate_turns"],
+        timeout=settings.per_phase_timeout_seconds,
+    )
+    record["closings"] = closings_map
+    for inv_id, closing in closings_map.items():
+        if isinstance(closing, dict) and closing.get("investor_id") == inv_id:
+            await _emit(
+                debate_id, "investor_closing_complete",
+                investor_id=inv_id, closing=closing,
+            )
+            await _emit(debate_id, "investor_state", investor_id=inv_id, state="done")
+        else:
+            await _emit(debate_id, "investor_state", investor_id=inv_id, state="withdrew")
+    await _emit(debate_id, "phase_complete", phase=3)
+    await _persist_debate(record)
+
+
+@traceable(name="phase-4: chair verdict synthesis", run_type="chain")
+async def _traced_phase_4(
+    req: SubmitPitchRequest,
+    debate_id: str,
+    record: dict[str, Any],
+    chair_budget: DebateBudget,
+) -> None:
+    await _emit(debate_id, "phase_started", phase=4, phase_name="verdict")
+    try:
+        verdict = await synthesize_verdict(
+            debate_id=debate_id,
+            pitch=req.pitch,
+            closings=record["closings"],
+            peer_debate_turns=record["peer_debate_turns"],
+            chair_llm=_CHAIR_LLM,  # type: ignore[arg-type]
+            budget=chair_budget,
+        )
+        record["verdict"] = verdict.model_dump()
+        await _emit(debate_id, "verdict_ready", verdict=record["verdict"])
+    except (BudgetExceeded, Exception) as exc:  # noqa: BLE001
+        logger.exception("verdict synthesis failed debate=%s", debate_id)
+        record["verdict"] = {"status": "failed", "error": str(exc)}
+        await _emit(debate_id, "verdict_failed", error=str(exc))
+
+
+@traceable(name="debate", run_type="chain")
 async def _run_debate(
     req: SubmitPitchRequest,
     debate_id: str,
@@ -314,9 +480,18 @@ async def _run_debate(
     """Runs the 4-phase debate in the background. Pushes SSE events at
     every phase boundary so the frontend can render live.
 
+    The @traceable wrapper creates the root LangSmith run for this
+    debate; the helper functions (_traced_phase_1, _traced_phase_2,
+    _traced_phase_2_pair, _traced_phase_3, _traced_phase_4) nest under
+    it. Investor child runs link up via A2A distributed-tracing
+    headers (see a2a_client.call_investor_skill). The end result is a
+    single trace tree per debate that mirrors the four-phase structure
+    documented in the README diagram.
+
     All exceptions are caught and emitted as ``debate_failed`` events;
     this runs as a detached asyncio task, so an uncaught exception
     would vanish silently."""
+    _name_run(f"debate-{debate_id}")
     settings = get_settings()
     env_limits = BudgetLimits.from_env()
     chair_budget = DebateBudget(
@@ -332,130 +507,27 @@ async def _run_debate(
             pitch_title=req.title, pitch_length=len(req.pitch),
         )
 
-        # ----- Phase 1: opening assessments (parallel) -----
-        await _emit(debate_id, "phase_started", phase=1, phase_name="openings")
-        for inv in INVESTORS:
-            await _emit(debate_id, "investor_state", investor_id=inv, state="thinking")
-
-        async def _run_one(inv: InvestorIdName) -> tuple[InvestorIdName, dict[str, Any]]:
-            result = await _call_investor_assess(
-                inv, req.pitch, debate_id, settings.per_phase_timeout_seconds,
-            )
-            _, payload = result
-            # Emit a per-investor event as soon as this one lands.
-            if isinstance(payload, dict) and payload.get("investor_id") == inv:
-                await _emit(
-                    debate_id, "investor_opening_complete",
-                    investor_id=inv, assessment=payload,
-                )
-                await _emit(debate_id, "investor_state", investor_id=inv, state="opening_done")
-            else:
-                await _emit(
-                    debate_id, "investor_withdrew",
-                    investor_id=inv, reason=payload.get("error", "unknown"),
-                )
-                await _emit(debate_id, "investor_state", investor_id=inv, state="withdrew")
-            return result
-
-        results = await asyncio.gather(*(_run_one(inv) for inv in INVESTORS))
-        record["assessments"] = dict(results)
-
-        produced = sum(
-            1 for v in record["assessments"].values()
-            if isinstance(v, dict) and v.get("investor_id") in INVESTORS
-        )
-        if produced == 0:
+        # Phase 1
+        any_produced = await _traced_phase_1(req, debate_id, record, settings)
+        if not any_produced:
             record["status"] = "failed"
             record["completed_at"] = datetime.now(UTC).isoformat()
             await _persist_debate(record)
             await _emit(debate_id, "debate_failed", reason="all_investors_withdrew")
             return
 
-        await _emit(debate_id, "phase_complete", phase=1)
-        await _persist_debate(record)
-
-        # ----- Phase 2: peer debates (sequential pairs) -----
+        # Phase 2 (only if Chair picks divergent pairs)
         pairs = pick_divergent_pairs(
             record["assessments"], max_pairs=settings.max_peer_pairs_per_debate,
         )
         if pairs:
-            await _emit(debate_id, "phase_started", phase=2, phase_name="peer_debate")
-            await _emit(debate_id, "peer_pairs_selected", pairs=[list(p) for p in pairs])
+            await _traced_phase_2(req, debate_id, record, list(pairs), settings)
 
-            for initiator, target in pairs:
-                await _emit(
-                    debate_id, "peer_pair_started",
-                    initiator=initiator, target=target,
-                )
-                await _emit(debate_id, "investor_state", investor_id=initiator, state="speaking")
-                await _emit(debate_id, "investor_state", investor_id=target, state="speaking")
+        # Phase 3
+        await _traced_phase_3(req, debate_id, record, settings)
 
-                pair_result = await run_peer_debates(
-                    debate_id=debate_id,
-                    pitch=req.pitch,
-                    assessments=record["assessments"],
-                    pairs=[(initiator, target)],
-                    timeout=settings.per_phase_timeout_seconds * 4,
-                )
-                if pair_result and pair_result[0].get("transcript"):
-                    for turn in pair_result[0]["transcript"]:
-                        record["peer_debate_turns"].append(turn)
-                        await _emit(debate_id, "peer_turn_complete", turn=turn)
-                await _emit(
-                    debate_id, "peer_pair_complete",
-                    initiator=initiator, target=target,
-                )
-                await _emit(debate_id, "investor_state", investor_id=initiator, state="peer_done")
-                await _emit(debate_id, "investor_state", investor_id=target, state="peer_done")
-
-            await _emit(debate_id, "phase_complete", phase=2)
-            await _persist_debate(record)
-
-        # ----- Phase 3: closing statements (parallel) -----
-        await _emit(debate_id, "phase_started", phase=3, phase_name="closings")
-        for inv in INVESTORS:
-            if isinstance(record["assessments"].get(inv), dict) \
-               and record["assessments"][inv].get("investor_id") == inv:
-                await _emit(debate_id, "investor_state", investor_id=inv, state="closing")
-
-        closings_map = await run_closing_statements(
-            debate_id=debate_id,
-            pitch=req.pitch,
-            assessments=record["assessments"],
-            peer_debate_turns=record["peer_debate_turns"],
-            timeout=settings.per_phase_timeout_seconds,
-        )
-        record["closings"] = closings_map
-        for inv_id, closing in closings_map.items():
-            if isinstance(closing, dict) and closing.get("investor_id") == inv_id:
-                await _emit(
-                    debate_id, "investor_closing_complete",
-                    investor_id=inv_id, closing=closing,
-                )
-                await _emit(debate_id, "investor_state", investor_id=inv_id, state="done")
-            else:
-                await _emit(debate_id, "investor_state", investor_id=inv_id, state="withdrew")
-
-        await _emit(debate_id, "phase_complete", phase=3)
-        await _persist_debate(record)
-
-        # ----- Phase 4: Chair verdict synthesis -----
-        await _emit(debate_id, "phase_started", phase=4, phase_name="verdict")
-        try:
-            verdict = await synthesize_verdict(
-                debate_id=debate_id,
-                pitch=req.pitch,
-                closings=record["closings"],
-                peer_debate_turns=record["peer_debate_turns"],
-                chair_llm=_CHAIR_LLM,  # type: ignore[arg-type]
-                budget=chair_budget,
-            )
-            record["verdict"] = verdict.model_dump()
-            await _emit(debate_id, "verdict_ready", verdict=record["verdict"])
-        except (BudgetExceeded, Exception) as exc:  # noqa: BLE001
-            logger.exception("verdict synthesis failed debate=%s", debate_id)
-            record["verdict"] = {"status": "failed", "error": str(exc)}
-            await _emit(debate_id, "verdict_failed", error=str(exc))
+        # Phase 4
+        await _traced_phase_4(req, debate_id, record, chair_budget)
 
         record["status"] = "completed"
         record["completed_at"] = datetime.now(UTC).isoformat()

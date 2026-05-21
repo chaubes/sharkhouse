@@ -21,9 +21,11 @@ LangGraph executor (Hiro) shows the tools-integrated path.
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from typing import Any
 
+import litellm
 from google.adk.agents import LlmAgent
 from google.adk.models.lite_llm import LiteLlm
 from google.adk.runners import Runner
@@ -36,6 +38,35 @@ from sharkhouse_core.settings import Settings, get_settings
 from .executor import InvestorExecutor
 
 logger = logging.getLogger(__name__)
+
+# Wire LiteLLM's LangSmith success callback once at import time so every
+# litellm.acompletion call inside ADK is mirrored as a LangSmith run.
+# LiteLLM's LangSmith integration reads metadata from the per-call
+# ``metadata`` kwarg (which the LiteLlm constructor forwards) and uses
+# ``metadata.thread_id`` as the trace's group key — same convention as
+# wrap_openai. We only enable the callback when tracing is actually
+# requested so off-by-default behaviour is preserved.
+#
+# LiteLLM reads the project name from ``LANGCHAIN_PROJECT`` (legacy env
+# var name), whereas our settings layer uses ``LANGSMITH_PROJECT``.
+# Mirror the value so a single config var works for both code paths.
+if os.environ.get("LANGSMITH_TRACING", "").lower() in ("1", "true", "yes"):
+    try:
+        if os.environ.get("LANGSMITH_PROJECT") and not os.environ.get(
+            "LANGCHAIN_PROJECT"
+        ):
+            os.environ["LANGCHAIN_PROJECT"] = os.environ["LANGSMITH_PROJECT"]
+        if "langsmith" not in (litellm.success_callback or []):
+            litellm.success_callback = [*(litellm.success_callback or []), "langsmith"]
+        if "langsmith" not in (litellm.failure_callback or []):
+            litellm.failure_callback = [*(litellm.failure_callback or []), "langsmith"]
+        logger.info(
+            "litellm langsmith callback enabled for ADK investor traces "
+            "(project=%s)",
+            os.environ.get("LANGCHAIN_PROJECT", "default"),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("litellm langsmith callback wire failed: %s", exc)
 
 
 class ADKInvestorExecutor(InvestorExecutor):
@@ -64,7 +95,7 @@ class ADKInvestorExecutor(InvestorExecutor):
         except BudgetExceeded:
             raise
 
-        agent = self._build_agent(settings)
+        agent = self._build_agent(settings, debate_id)
         session_service = InMemorySessionService()
         app_name = f"sharkhouse-{self.persona.investor_id}"
         user_id = debate_id
@@ -142,7 +173,7 @@ class ADKInvestorExecutor(InvestorExecutor):
 
     # ---- helpers ----
 
-    def _build_agent(self, settings: Settings) -> LlmAgent:
+    def _build_agent(self, settings: Settings, debate_id: str) -> LlmAgent:
         """Build the ADK LlmAgent with OpenAI (via LiteLLM) + structured
         output. No tools — see module docstring for rationale."""
         # LiteLLM routes ADK's model call to OpenAI. Uses OPENAI_API_KEY
@@ -153,7 +184,23 @@ class ADKInvestorExecutor(InvestorExecutor):
             "OPENAI_API_KEY", settings.openai_api_key.get_secret_value(),
         )
 
-        model = LiteLlm(model=f"openai/{settings.investor_model}")
+        # LiteLlm forwards extra kwargs to litellm.acompletion, which
+        # passes OpenAI ``metadata`` + ``store`` through unchanged. This
+        # tags every Derek call with the same identifiers as the
+        # OpenAI-direct and LangGraph investors, so a single debate_id
+        # filter in the OpenAI Logs dashboard surfaces all five sharks.
+        # LangSmith picks up ``metadata.thread_id`` for trace grouping.
+        model = LiteLlm(
+            model=f"openai/{settings.investor_model}",
+            metadata={
+                "thread_id": debate_id,
+                "debate_id": debate_id,
+                "investor_id": self.persona.investor_id,
+                "phase": "opening",
+                "framework": "google-adk",
+            },
+            store=True,
+        )
 
         return LlmAgent(
             name=f"{self.persona.investor_id}_assessor",
