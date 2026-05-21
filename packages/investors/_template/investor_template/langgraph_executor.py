@@ -59,13 +59,14 @@ class LangGraphInvestorExecutor(InvestorExecutor):
             raise
 
         tools = await self._load_mcp_tools(settings, debate_id, budget)
+        investor_id = self.persona.investor_id
 
         agent = create_react_agent(
-            model=self._build_model(settings),
+            model=self._build_model(settings, debate_id, investor_id),
             tools=tools,
             prompt=SystemMessage(content=self.persona.system_prompt),
             response_format=InvestorAssessment,
-            name=f"{self.persona.investor_id}-langgraph",
+            name=f"{investor_id}-langgraph",
         )
 
         messages = [
@@ -73,9 +74,26 @@ class LangGraphInvestorExecutor(InvestorExecutor):
                 content=user_prompt + self._tool_protocol_nudge(tools),
             ),
         ]
+        # LangSmith reads ``metadata.thread_id`` from the LangChain run
+        # config to group every LLM call this ReAct loop makes (think,
+        # tool dispatches, retries, final structured-finisher) under one
+        # trace tree rooted at the debate_id. ``configurable.thread_id``
+        # serves the same purpose for LangGraph's own checkpointer hooks.
         result = await agent.ainvoke(
             {"messages": messages},
-            config={"recursion_limit": 8},
+            config={
+                "recursion_limit": 8,
+                "configurable": {"thread_id": debate_id},
+                "metadata": {
+                    "thread_id": debate_id,
+                    "debate_id": debate_id,
+                    "investor_id": investor_id,
+                    "phase": "opening",
+                    "framework": "langgraph",
+                },
+                "tags": ["sharkhouse", "debate", debate_id, investor_id],
+                "run_name": f"{investor_id}-opening",
+            },
         )
 
         structured = result.get("structured_response")
@@ -98,12 +116,33 @@ class LangGraphInvestorExecutor(InvestorExecutor):
 
     # ---- helpers ----
 
-    def _build_model(self, settings: Settings) -> ChatOpenAI:
+    def _build_model(
+        self, settings: Settings, debate_id: str, investor_id: str,
+    ) -> ChatOpenAI:
+        # ``model_kwargs`` are forwarded by LangChain to OpenAI's
+        # chat.completions.create. ``metadata`` + ``store=True`` makes
+        # every request in this ReAct loop filterable in the OpenAI logs
+        # dashboard. LangSmith grouping is driven separately by the
+        # LangChain run config's ``metadata.thread_id`` (set on
+        # ``agent.ainvoke``). We deliberately use ``model_kwargs`` rather
+        # than top-level ``metadata=`` because the top-level form is the
+        # LangChain *Runnable* metadata field and would interfere with
+        # ChatOpenAI's structured-output extraction.
         return ChatOpenAI(
             model=settings.investor_model,
             temperature=settings.investor_temperature,
             max_tokens=settings.max_output_tokens_per_call,
             api_key=settings.openai_api_key.get_secret_value(),
+            model_kwargs={
+                "store": True,
+                "metadata": {
+                    "thread_id": debate_id,
+                    "debate_id": debate_id,
+                    "investor_id": investor_id,
+                    "phase": "opening",
+                    "framework": "langgraph",
+                },
+            },
         )
 
     async def _load_mcp_tools(

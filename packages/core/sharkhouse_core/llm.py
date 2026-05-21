@@ -65,14 +65,24 @@ class StructuredLLM:
         )
         # Auto-wrap with LangSmith tracing when enabled. ``wrap_openai`` is
         # idempotent for already-wrapped clients and a no-op when the
-        # LANGSMITH_TRACING env is unset / falsy. Each call's thread_id
-        # propagates via the OpenAI ``metadata`` kwarg (LangSmith reads
-        # ``metadata.thread_id`` to group calls under one trace tree).
+        # LANGSMITH_TRACING env is unset / falsy. Two separate metadata
+        # paths flow through every call:
+        #   1. OpenAI's ``metadata`` kwarg → surfaces in OpenAI's Logs
+        #      dashboard (Settings > Logs) for per-debate filtering.
+        #   2. LangSmith's ``langsmith_extra={"metadata": ...}`` kwarg →
+        #      attaches to the LangSmith run record so the SDK groups
+        #      every call sharing ``metadata.thread_id`` into one
+        #      trace tree. (Older langsmith versions copied OpenAI's
+        #      metadata into the run record; ≥0.5 does not.)
+        # The ``_tracing_enabled`` flag prevents leaking ``langsmith_extra``
+        # to an unwrapped client (the openai SDK rejects unknown kwargs).
+        self._tracing_enabled = False
         if self._settings.langsmith_tracing and client is None:
             try:
                 from langsmith.wrappers import wrap_openai
 
                 self._client = wrap_openai(raw_client)
+                self._tracing_enabled = True
             except Exception as exc:  # noqa: BLE001
                 logger.warning("langsmith wrap failed; tracing disabled. err=%s", exc)
                 self._client = raw_client
@@ -98,6 +108,7 @@ class StructuredLLM:
         max_tokens: int | None = None,
         max_parse_retries: int = 2,
         thread_id: str | None = None,
+        metadata: dict[str, str] | None = None,
     ) -> T:
         """Call the model and parse the response into ``schema``.
 
@@ -106,6 +117,10 @@ class StructuredLLM:
           breach is caught without burning OpenAI quota.
         - Validation errors retry up to ``max_parse_retries``, each retry
           appending a corrective message and re-reserving budget.
+        - ``thread_id`` and ``metadata`` are forwarded to OpenAI via the
+          ``metadata`` kwarg. LangSmith reads ``metadata.thread_id`` to
+          group calls under one trace tree; setting ``store=True`` makes
+          the requests filterable in the OpenAI dashboard's Logs view.
         """
         cap = max_tokens or self._settings.max_output_tokens_per_call
 
@@ -116,12 +131,7 @@ class StructuredLLM:
         attempt = 0
         last_error = ""
         retry_messages = list(messages)
-        # OpenAI's metadata kwarg is the simplest way to propagate the
-        # debate_id; LangSmith picks up `metadata.thread_id` to group
-        # all calls in one debate under one trace tree.
-        extra_kwargs: dict[str, Any] = {}
-        if thread_id:
-            extra_kwargs["metadata"] = {"thread_id": thread_id}
+        extra_kwargs = self._build_trace_kwargs(thread_id, metadata)
 
         while attempt <= max_parse_retries:
             try:
@@ -200,6 +210,8 @@ class StructuredLLM:
         tool_executor: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
         max_tool_rounds: int = 2,
         max_tokens: int | None = None,
+        thread_id: str | None = None,
+        metadata: dict[str, str] | None = None,
     ) -> T:
         """Run a tool-calling loop, then force a structured final answer.
 
@@ -211,10 +223,14 @@ class StructuredLLM:
 
         After ``max_tool_rounds`` rounds the loop terminates and we run a
         regular ``complete()`` to enforce the structured-output schema.
-        Token budget is checked on every round.
+        Token budget is checked on every round. Trace identifiers
+        (``thread_id``, ``metadata``) are propagated to every round and
+        to the final structured finisher so the whole tool-using turn
+        groups under one LangSmith / OpenAI-logs entry.
         """
         cap = max_tokens or self._settings.max_output_tokens_per_call
         conversation: list[ChatCompletionMessageParam] = list(messages)
+        trace_kwargs = self._build_trace_kwargs(thread_id, metadata)
 
         for round_idx in range(max_tool_rounds):
             budget.check_and_consume_output_tokens(cap)
@@ -226,6 +242,7 @@ class StructuredLLM:
                     max_tokens=cap,
                     tools=tools,
                     tool_choice="auto",
+                    **trace_kwargs,
                 )
             except Exception as exc:
                 logger.exception(
@@ -302,7 +319,45 @@ class StructuredLLM:
             schema=schema,
             budget=budget,
             max_tokens=cap,
+            thread_id=thread_id,
+            metadata=metadata,
         )
+
+    def _build_trace_kwargs(
+        self,
+        thread_id: str | None,
+        metadata: dict[str, str] | None,
+    ) -> dict[str, Any]:
+        """Build the OpenAI ``metadata`` + ``store`` kwargs (plus a
+        LangSmith-side ``langsmith_extra`` when this client is wrapped)
+        from a thread_id plus arbitrary trace metadata.
+
+        OpenAI metadata constraints (as of 2025-2026):
+        - up to 16 key-value pairs
+        - keys ≤ 64 chars, values ≤ 512 chars
+        - all values must be strings
+
+        ``store=True`` is required for the metadata to be queryable from
+        the OpenAI dashboard's Logs view. LangSmith's grouping reads
+        ``metadata.thread_id`` from its OWN run-record metadata, which
+        modern langsmith does NOT auto-populate from OpenAI's metadata
+        kwarg; we attach it explicitly via ``langsmith_extra``.
+        """
+        trace_meta: dict[str, str] = {}
+        if thread_id:
+            trace_meta["thread_id"] = thread_id
+        if metadata:
+            # Clamp value lengths defensively; OpenAI rejects oversize values.
+            for k, v in metadata.items():
+                if v is None:
+                    continue
+                trace_meta[str(k)[:64]] = str(v)[:512]
+        if not trace_meta:
+            return {}
+        kwargs: dict[str, Any] = {"metadata": trace_meta, "store": True}
+        if self._tracing_enabled:
+            kwargs["langsmith_extra"] = {"metadata": trace_meta}
+        return kwargs
 
 
 __all__ = ["StructuredLLM", "StructuredOutputError"]

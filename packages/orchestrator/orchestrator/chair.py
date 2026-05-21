@@ -277,6 +277,13 @@ async def synthesize_verdict(
         schema=_VerdictSynthesis,
         budget=budget,
         max_tokens=1500,
+        thread_id=debate_id,
+        metadata={
+            "debate_id": debate_id,
+            "investor_id": "chair",
+            "phase": "verdict_synthesis",
+            "framework": "openai-direct",
+        },
     )
 
     return Verdict(

@@ -66,6 +66,16 @@ _SCHEMA_BY_SKILL: dict[str, type] = {
     SKILL_CLOSING: ClosingStatement,
 }
 
+# Trace metadata: derive the debate phase from the response schema.
+# Used to tag every LLM call so the OpenAI Logs dashboard and LangSmith
+# can filter by phase within a single debate trace tree.
+_PHASE_FROM_SCHEMA: dict[str, str] = {
+    "InvestorAssessment": "opening",
+    "InvestorChallenge": "peer_challenge",
+    "InvestorResponse": "peer_response",
+    "ClosingStatement": "closing",
+}
+
 
 class InvestorExecutor(AgentExecutor):
     """Persona-driven implementation of the A2A AgentExecutor contract."""
@@ -365,6 +375,17 @@ class InvestorExecutor(AgentExecutor):
         settings = get_settings()
         mcp_url = f"{settings.mcp_url.rstrip('/')}/mcp"
         investor_id = self.persona.investor_id
+        # Trace identifiers propagated to every LLM call so LangSmith
+        # groups the whole debate under metadata.thread_id, and the OpenAI
+        # dashboard Logs view stays filterable by debate_id / investor_id
+        # / phase. ``phase`` is derived from the response schema name.
+        phase = _PHASE_FROM_SCHEMA.get(schema.__name__, "unknown")
+        trace_meta = {
+            "debate_id": debate_id,
+            "investor_id": investor_id,
+            "phase": phase,
+            "framework": "openai-direct",
+        }
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": self.persona.system_prompt},
             {"role": "user", "content": user_prompt},
@@ -378,6 +399,8 @@ class InvestorExecutor(AgentExecutor):
                         messages=messages,
                         schema=schema,
                         budget=budget,
+                        thread_id=debate_id,
+                        metadata=trace_meta,
                     )
 
                 tool_names = [t["function"]["name"] for t in tool_defs]
@@ -417,6 +440,8 @@ class InvestorExecutor(AgentExecutor):
                     budget=budget,
                     tools=tool_defs,
                     tool_executor=tool_executor,
+                    thread_id=debate_id,
+                    metadata=trace_meta,
                 )
         except Exception as exc:
             logger.warning(
@@ -427,6 +452,8 @@ class InvestorExecutor(AgentExecutor):
                 messages=messages,
                 schema=schema,
                 budget=budget,
+                thread_id=debate_id,
+                metadata=trace_meta,
             )
 
     # ----- helpers -----
